@@ -625,7 +625,7 @@ def test_chorus_mcp_waits_on_gall_then_imports(tmp_path, monkeypatch):
 @pytest.mark.parametrize("argv", [
     ["install"], ["mint", "--invite", "x", "--prefix", "los", "--candidates", "3", "--pick", "2"],
     ["start", "~sampel", "--feed-file", "f"], ["stop", "~sampel"], ["status", "--watch"],
-    ["code"], ["logs", "-n", "5"], ["ctl", "-s", "~sampel", "scry", "bitcoin-client", "/is-synced"],
+    ["code"], ["ctl", "-s", "~sampel", "scry", "bitcoin-client", "/is-synced"],
     ["ctl", "poke", "hood", "helm-hi", "!>(~)"], ["name"], ["peers", "--count", "5"],
     ["populate", "--only", "hi"], ["update", "--version", "groundwire-alpha-2026.11.5"],
     ["install", "--prerelease"], ["update", "--prerelease"], ["mint", "--prerelease"],
@@ -683,7 +683,7 @@ def test_json_goes_before_or_after_the_command():
     assert parse(["--json", "status"]).json and parse(["status", "--json"]).json and not parse(["status"]).json
 
 
-@pytest.mark.parametrize("cmd", ["mine"])
+@pytest.mark.parametrize("cmd", ["mine", "logs"])
 def test_a_removed_command_does_not_parse(cmd):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args([cmd])

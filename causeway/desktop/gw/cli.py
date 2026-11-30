@@ -276,10 +276,6 @@ def build_parser() -> Parser:
     s = command("code", "copy a ship's web login code", ship=True, detail="prints it where there is no clipboard")
     json_flag(s)
 
-    s = command("logs", "tail a ship's log", ship=True)
-    s.add_argument("-n", type=int, default=60, metavar="<lines>", help="how many lines")
-    s.add_argument("-f", "--follow", action="store_true", help="keep printing")
-
     command("name", "a groundwire.me name and certificate for a public ship", ship=True)
 
     s = command("peers", "seed the light client with bitcoin peers", ship=True)

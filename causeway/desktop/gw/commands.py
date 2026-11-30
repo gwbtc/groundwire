@@ -487,7 +487,7 @@ def _chain_tip() -> int | None:
         return None
 
 
-# --------------------------------------------------------------- code, logs --
+# --------------------------------------------------------------------- code --
 
 def cmd_code(args) -> int:
     ship = _up_ship(args.comet)
@@ -523,13 +523,7 @@ def _copy(text: str) -> bool:
     return False
 
 
-def cmd_logs(args) -> int:
-    ship = _any_ship(args.comet)
-    if not ship.log.exists():
-        raise GwError(f"no log at {ship.log}")
-    cmd = ["tail", "-n", str(args.n)] + (["-f"] if args.follow else []) + [str(ship.log)]
-    return subprocess.call(cmd)
-
+# -------------------------------------------------------------------- ships --
 
 def cmd_ships(args) -> int:
     rows = []

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # boot.sh is gone; its job moved into the `gw` command that ships in the
-# same tarball (one binary: install, mint, start, stop, status, code, logs,
+# same tarball (one binary: install, mint, start, stop, status, code,
 # name, peers, update, invite).  This file stays for one more release so
 # the old curl line and the website's installer keep working: it translates
 # the old flags into gw subcommands and execs gw.
