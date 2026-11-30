@@ -242,3 +242,11 @@ def test_invite_spawn_without_room_for_change_folds_into_the_sat():
     assert len(p.tx.vout) == 1
     assert p.tx.vout[0].value == small["value"] - cw.spawn_fee(2, change=False)
     assert proof["sat_key"]["fingerprint_hex"] == owner_src.master_fingerprint.hex()
+
+
+def test_an_invite_prints_commands_that_can_be_run(monkeypatch, capsys):
+    monkeypatch.setattr(cw, "recommended_fee_rate", lambda base: (2, "2 sat/vB"))
+    code = cw.run_invite_create("main", "http://nowhere", wait=False)
+    out = capsys.readouterr().out
+    assert f"gw mint --invite {code}\n" in out and f"gw invite show {code}\n" in out
+    assert "…" not in out and "causeway" not in out.lower()
