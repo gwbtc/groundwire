@@ -545,6 +545,19 @@ def test_a_ship_that_never_booted_cannot_be_stopped(managed):
     assert did == []
 
 
+def test_ships_lists_every_ship_on_a_line(managed, monkeypatch, capsys):
+    new = "marzod-marzod-marzod-marzod"
+    layout.mint_dir().mkdir()
+    layout.boot_feed(new).write_text("0w0")
+    layout.ShipConfig(name=COMET, http_port=8088).save()
+    monkeypatch.setattr(Ship, "answers", lambda self, t: True)
+    monkeypatch.setattr(Ship, "domain", lambda self, t: "x.groundwire.me")
+    assert cli.main(["ships"]) == 0
+    rows = [" ".join(ln.split()) for ln in capsys.readouterr().out.splitlines()]
+    assert rows == [f"{COMET} running port 8088 https://x.groundwire.me", f"{OTHER} stopped port 8080",
+                    f"{new} not booted"]
+
+
 # ---------------------------------------------------------------- populate --
 
 def test_populate_steps_are_named_and_ordered():

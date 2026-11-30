@@ -506,13 +506,20 @@ def cmd_logs(args) -> int:
 
 
 def cmd_ships(args) -> int:
-    for s in list_ships():
-        cfg = ShipConfig.load(s)
+    rows = []
+    for name in list_ships():
+        cfg = ShipConfig.load(name)
         ship = Ship(cfg)
         running = ship.running()
         dom = ship.domain(5) if running and ship.answers(5) else ""
-        print(f"{s}  {'running' if running else 'stopped'}  port {cfg.http_port}"
-              + (f"  https://{dom}" if dom else ""))
+        rows.append([name, "running" if running else "stopped", f"port {cfg.http_port}",
+                     f"https://{dom}" if dom else ""])
+    rows += [[name, "not booted", "", ""] for name in minted_ships()]
+    if not rows:
+        info("no ships here; mint one with `gw mint`")
+    widths = [max(len(row[i]) for row in rows) for i in range(4)] if rows else []
+    for row in rows:
+        print("  ".join(col.ljust(w) for col, w in zip(row, widths)).rstrip())
     return 0
 
 
