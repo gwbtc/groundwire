@@ -82,6 +82,8 @@ NAME_STRAND = """;<  =bowl:spider  bind:m  get-bowl
 def ensure_domain(ship: Ship) -> str:
     """The ship's groundwire.me name, asking the sponsor for one if it has
     none.  Raises at the first thing that stands in the way."""
+    if not ship.cfg.verified:
+        raise GwError(f"{ship.cfg.patp} is not verified on chain, so it cannot have a url")
     if not ship.running():
         raise GwError(f"{ship.cfg.patp} is not running; start it first:  gw start {ship.name}")
     ensure_port80(ship.cfg.http_port)

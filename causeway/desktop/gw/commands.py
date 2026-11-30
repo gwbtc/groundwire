@@ -591,7 +591,7 @@ def _show(n) -> str:
 # ---------------------------------------------------------------------- url --
 
 def cmd_url(args) -> int:
-    ship = _up_ship(args.comet)
+    ship = _running_ship(args.comet)
     good(f"https://{domain.ensure_domain(ship)}")
     return 0
 

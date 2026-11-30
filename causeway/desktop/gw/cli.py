@@ -278,7 +278,7 @@ def build_parser() -> Parser:
     json_flag(s)
 
     command("url", "get a groundwire.me url for a ship", ship=True,
-            detail="and a certificate for it; the ship must be reachable on port 80")
+            detail="and a certificate for it; the id must be verified on chain and the ship reachable on port 80")
 
     s = command("invite", "pay for someone else's id")
     isub = s.add_subparsers(dest="invite_cmd", metavar="<verb>", parser_class=Parser)

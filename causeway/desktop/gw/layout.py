@@ -190,6 +190,7 @@ class ShipConfig:
             raise GwError(f"no pier at {self.pier}")
         data = {
             "urbit-id": self.patp,
+            "verified": self.verified,
             "groundwire-id": nyms.nyms(self.patp, self.verified),
             "sponsor-urbit-id": self.sponsor,
             "sponsor-groundwire-id": nyms.nyms(self.sponsor, self.sponsor_verified),
@@ -216,12 +217,14 @@ class ShipConfig:
         for key, v in data.items():
             k = key.replace("-", "_")
             if k == "groundwire_id":
-                self.verified = _one_dot(v)
+                # a ship.toml from before it said so outright
+                if "verified" not in data:
+                    self.verified = _one_dot(v)
             elif k == "sponsor_groundwire_id":
                 self.sponsor_verified = _one_dot(v)
             elif k == "sponsor_urbit_id":
                 self.sponsor = v
-            elif k in ("urbit_id", "http_port", "ames_port", "loom", "peer_discovery"):
+            elif k in ("urbit_id", "verified", "http_port", "ames_port", "loom", "peer_discovery"):
                 setattr(self, k, v)
             else:
                 self.extra[key] = v

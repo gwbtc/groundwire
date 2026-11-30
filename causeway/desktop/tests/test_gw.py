@@ -56,7 +56,7 @@ def test_ship_toml_names_the_ship_and_nothing_on_this_machine(root):
     layout.ShipConfig(name=COMET).save()
     p = root / "piers" / COMET / "ship.toml"
     data = layout._read_toml(p)
-    assert set(data) == {"urbit-id", "groundwire-id", "sponsor-urbit-id", "sponsor-groundwire-id",
+    assert set(data) == {"urbit-id", "verified", "groundwire-id", "sponsor-urbit-id", "sponsor-groundwire-id",
                          "http-port", "ames-port", "loom", "peer-discovery"}
     assert data["urbit-id"] == "~" + COMET
     assert str(root) not in p.read_text() and "#" not in p.read_text()
@@ -74,6 +74,17 @@ def test_groundwire_id_is_three_forms_and_the_dots_say_attested(root):
         assert cw.mnemonym_to_atom(full) == cw.patp_to_int("~" + COMET)
         # the default sponsor is attested whatever this ship is
         assert not data["sponsor-groundwire-id"][0].startswith("..")
+
+
+def test_verified_is_read_from_the_dots_only_when_it_is_not_said(root):
+    cfg = layout.ShipConfig(name=COMET, verified=True)
+    cfg.save()
+    text = cfg.path.read_text()
+    assert "\nverified = true\n" in text
+    cfg.path.write_text(text.replace("verified = true\n", ""))
+    assert layout.ShipConfig.load(COMET).verified is True
+    cfg.path.write_text(text.replace("verified = true", "verified = false"))
+    assert layout.ShipConfig.load(COMET).verified is False
 
 
 def test_toml_reads_the_same_without_tomllib(root, monkeypatch):
@@ -646,8 +657,17 @@ def test_url_stops_at_the_first_thing_in_the_way(managed, monkeypatch, capsys):
         return errors[0][2:] if errors else out.splitlines()[-1][2:]
 
     layout.ShipConfig(name=COMET, http_port=8088).save()
+    for up_now in ({COMET}, set()):
+        up.clear()
+        up.update(up_now)
+        with pytest.raises(layout.GwError, match="not verified on chain"):
+            domain.ensure_domain(Ship(layout.ShipConfig.load(COMET)))
+    layout.ShipConfig(name=COMET, http_port=8088, verified=True).save()
+    with pytest.raises(layout.GwError, match=f"gw start {COMET}"):
+        domain.ensure_domain(Ship(layout.ShipConfig.load(COMET)))
+    up.add(COMET)
     assert url() == "port 80 does not reach this ship, which is on port 8088" and did == []
-    layout.ShipConfig(name=COMET, http_port=80).save()
+    layout.ShipConfig(name=COMET, http_port=80, verified=True).save()
     assert "%dns is not running" in url() and did == ["domain", "desk"]
     state["agent"] = True
     assert "%thread-fail" in url() and did == ["domain", "desk", "ip", "thread"]
@@ -663,7 +683,7 @@ def test_url_stops_at_the_first_thing_in_the_way(managed, monkeypatch, capsys):
 
 def test_start_vps_says_why_there_is_no_url_and_goes_on(root, monkeypatch, capsys):
     from gw import commands
-    ship = Ship(layout.ShipConfig(name=COMET, http_port=8088))
+    ship = Ship(layout.ShipConfig(name=COMET, http_port=8088, verified=True))
     for attr, v in (("running", True), ("has_desk", False), ("peer_count", 9), ("domain", "")):
         monkeypatch.setattr(Ship, attr, lambda self, *a, v=v: v)
     monkeypatch.setattr(commands.domain.os, "geteuid", lambda: 501)
