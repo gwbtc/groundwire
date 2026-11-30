@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -346,7 +347,7 @@ def _summary(ship: Ship) -> None:
 
     heading("Open your comet in a browser")
     print(url)
-    print("Log in with the code that `gw code` prints")
+    print("Log in with the code that `gw code` copies")
 
     heading("Run your comet")
     if not on_path:
@@ -493,8 +494,33 @@ def cmd_code(args) -> int:
     code = ship.code(90)
     if not code:
         raise GwError("could not read the code from the comet (it may still be booting); try again in a minute")
-    print(code)
+    if args.json:
+        print(json.dumps({"ship": ship.cfg.patp, "code": code}))
+    elif _copy(code):
+        good(f"copied the login code for {ship.name}")
+    else:
+        print(code)
     return 0
+
+
+CLIPBOARDS = (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"],
+              ["clip.exe"])
+
+
+def _copy(text: str) -> bool:
+    """To the clipboard.  False when there is none, as on a server."""
+    for cmd in CLIPBOARDS:
+        if not shutil.which(cmd[0]):
+            continue
+        try:
+            # xclip stays behind to serve the clipboard: give it no pipe to hold
+            r = subprocess.run(cmd, input=text.encode(), timeout=5,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0:
+            return True
+    return False
 
 
 def cmd_logs(args) -> int:

@@ -558,6 +558,27 @@ def test_ships_lists_every_ship_on_a_line(managed, monkeypatch, capsys):
                     f"{new} not booted"]
 
 
+def test_code_goes_to_the_clipboard_or_the_screen(managed, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(Ship, "code", lambda self, t: "lidlut-tabwed-pillex-ridrup")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    monkeypatch.setenv("PATH", f"{tools}:/bin:/usr/bin")
+    real = __import__("shutil").which
+    monkeypatch.setattr("shutil.which", lambda name: real(name, path=str(tools)))
+    assert cli.main(["code"]) == 0
+    assert capsys.readouterr().out == "lidlut-tabwed-pillex-ridrup\n"
+    # a clipboard that does not work, then one that does
+    for name, body in (("wl-copy", "exit 1"), ("xsel", f"cat > {tmp_path}/clip")):
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    assert cli.main(["code"]) == 0
+    out = capsys.readouterr().out
+    assert f"copied the login code for {COMET}" in out and "lidlut" not in out
+    assert (tmp_path / "clip").read_text() == "lidlut-tabwed-pillex-ridrup"
+    assert cli.main(["--json", "code"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ship": "~" + COMET, "code": "lidlut-tabwed-pillex-ridrup"}
+
+
 # ---------------------------------------------------------------- populate --
 
 def test_populate_steps_are_named_and_ordered():

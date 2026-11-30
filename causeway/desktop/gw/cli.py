@@ -273,7 +273,8 @@ def build_parser() -> Parser:
     s.add_argument("--watch", action="store_true", help="keep printing until the ship has synced with bitcoin")
     json_flag(s)
 
-    command("code", "print a ship's web login code", ship=True)
+    s = command("code", "copy a ship's web login code", ship=True, detail="prints it where there is no clipboard")
+    json_flag(s)
 
     s = command("logs", "tail a ship's log", ship=True)
     s.add_argument("-n", type=int, default=60, metavar="<lines>", help="how many lines")
