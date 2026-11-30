@@ -319,9 +319,10 @@ def minted_ships() -> list[str]:
     return sorted(n for n in names if "~" + n not in ships)
 
 
-def find_ship(who: str) -> str:
+def find_ship(who: str, whole: bool = False) -> str:
     """The ship someone named: its folder in piers/, its @p with or without
-    the ~, or a path to its pier."""
+    the ~, the start of either, or a path to its pier.  With *whole*, not
+    the start."""
     who = who.strip()
     if os.sep in who:
         p = Path(who).expanduser().resolve()
@@ -338,8 +339,16 @@ def find_ship(who: str) -> str:
         return renamed[0]
     if renamed:
         raise GwError("say which:\n" + "\n".join(renamed))
-    if name in minted_ships():
+    minted = minted_ships()
+    if name in minted:
         return name
+    if name and not whole:
+        found = [s for s in ships if s.startswith((who, name)) or ShipConfig.load(s).patp.startswith("~" + name)]
+        found += [m for m in minted if m.startswith(name)]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise GwError("say which:\n" + "\n".join(found))
     raise GwError(f"no ship called {name}; `gw ships` lists the ones here")
 
 

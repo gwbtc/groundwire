@@ -155,9 +155,25 @@ def test_a_ship_goes_by_its_name_its_patp_or_the_path_to_its_pier(root, monkeypa
         assert layout.find_ship(who) == COMET
     monkeypatch.chdir(root)
     assert layout.find_ship(f"piers/{OTHER}/") == OTHER
-    for bad in ("marzod-marzod-marzod-marzod", "./piers/nowhere", str(root), str(root / "elsewhere" / COMET), "los"):
+    for bad in ("marzod-marzod-marzod-marzod", "./piers/nowhere", str(root), str(root / "elsewhere" / COMET), "~", "daplyd"):
         with pytest.raises(layout.GwError):
             layout.find_ship(bad)
+
+
+def test_the_start_of_a_name_is_enough_when_it_fits_one_ship(root):
+    new = COMET[:6] + "-marzod-marzod-marzod"
+    assert layout.find_ship("losref") == layout.find_ship("~los") == COMET
+    layout.ShipConfig(name=OTHER).save()
+    (root / "piers" / OTHER).rename(root / "piers" / "work")
+    assert layout.find_ship("wo") == layout.find_ship("~sampel") == "work"
+    layout.mint_dir().mkdir()
+    layout.boot_feed(new).write_text("0w0")
+    with pytest.raises(layout.GwError) as e:
+        layout.find_ship("losref")
+    assert str(e.value).splitlines()[1:] == [COMET, new]
+    assert layout.find_ship("losref-m") == new and layout.find_ship(COMET) == COMET
+    with pytest.raises(layout.GwError, match="no ship called"):
+        layout.find_ship("losref", whole=True)
 
 
 def test_a_finished_mint_has_a_name_before_it_has_a_pier(root):

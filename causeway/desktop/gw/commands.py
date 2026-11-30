@@ -56,7 +56,7 @@ def _ship_to_start(args) -> Ship:
     # a feed from elsewhere boots a ship nothing here knows
     if args.comet and args.feed_file:
         try:
-            find_ship(args.comet)
+            find_ship(args.comet, whole=True)
         except GwError:
             return Ship(ShipConfig.load(validate_patp(args.comet)))
     return Ship(pick_ship(args.comet, _startable, none))
