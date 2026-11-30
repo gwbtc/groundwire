@@ -583,20 +583,12 @@ def _show(n) -> str:
     return "~" if n is None else _render(n)
 
 
-# --------------------------------------------------------- url, peers, populate --
+# ---------------------------------------------------------------- url, populate --
 
 def cmd_url(args) -> int:
     ship = _up_ship(args.comet)
     step(f"A url for {ship.name}")
     good(f"https://{domain.ensure_domain(ship)}")
-    return 0
-
-
-def cmd_peers(args) -> int:
-    ship = _running_ship(args.comet)
-    step("Seeding peers")
-    n = peers.seed(ship, batches=1, size=args.count, log=info)
-    good(f"handed {n} addresses to the light client; `gw status` shows the live count")
     return 0
 
 

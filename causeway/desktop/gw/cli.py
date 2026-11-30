@@ -279,9 +279,6 @@ def build_parser() -> Parser:
     command("url", "get a groundwire.me url for a ship", ship=True,
             detail="and a certificate for it; the ship must be reachable on port 80")
 
-    s = command("peers", "seed the light client with bitcoin peers", ship=True)
-    s.add_argument("--count", type=int, default=25, metavar="<n>", help="how many")
-
     s = command("populate", "run the setup steps again", ship=True)
     s.add_argument("--only", default="", metavar="<steps>", help="comma-separated step names")
 
