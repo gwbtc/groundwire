@@ -28,26 +28,115 @@ from gw.ship import Ship, hoon_hex, ip_hoon, strand  # noqa: E402
 
 # ------------------------------------------------------------------ layout --
 
-def test_ship_toml_round_trip(tmp_path, monkeypatch):
+COMET = "losref-samfet-fabreb-nismul--matsyn-fonfen-hinrut-daplyd"
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
     monkeypatch.setattr(layout, "GW_DIR", tmp_path)
-    cfg = layout.ShipConfig(name="losref-samfet-fabreb-nismul--matsyn-fonfen-hinrut-daplyd",
-                            http_port=8082, ames_port=34567, domain="x.groundwire.me", vps=True)
+    for f in (COMET, "sampel-palnet-sampel-palnet"):
+        (tmp_path / "piers" / f / ".urb").mkdir(parents=True)
+    (tmp_path / "var").mkdir()
+    return tmp_path
+
+
+def test_ship_toml_round_trip(root):
+    cfg = layout.ShipConfig(name=COMET, http_port=8082, ames_port=34567, verified=True, sponsor_verified=False)
     cfg.extra["note"] = 'quoted "text"'
     cfg.save()
-    back = layout.ShipConfig.load("~" + cfg.name)
+    assert cfg.path == root / "piers" / COMET / "ship.toml"
+    back = layout.ShipConfig.load("~" + COMET)
     assert back.http_port == 8082 and back.ames_port == 34567
-    assert back.vps is True and back.domain == "x.groundwire.me"
-    assert back.extra["note"] == 'quoted "text"'
-    assert back.patp.startswith("~losref")
+    assert back.verified is True and back.sponsor_verified is False
+    assert back.extra == {"note": 'quoted "text"'}
+    assert back.patp == "~" + COMET
 
 
-def test_ship_toml_adopts_an_old_env_file(tmp_path, monkeypatch):
+def test_ship_toml_names_the_ship_and_nothing_on_this_machine(root):
+    layout.ShipConfig(name=COMET).save()
+    p = root / "piers" / COMET / "ship.toml"
+    data = layout._read_toml(p)
+    assert set(data) == {"urbit-id", "groundwire-id", "sponsor-urbit-id", "sponsor-groundwire-id",
+                         "http-port", "ames-port", "loom", "peer-discovery"}
+    assert data["urbit-id"] == "~" + COMET
+    assert str(root) not in p.read_text() and "#" not in p.read_text()
+
+
+def test_groundwire_id_is_three_forms_and_the_dots_say_attested(root):
+    for verified, dots in ((True, "."), (False, "..")):
+        layout.ShipConfig(name=COMET, verified=verified).save()
+        data = layout._read_toml(root / "piers" / COMET / "ship.toml")
+        short, middle, full = data["groundwire-id"]
+        words = full[len(dots):].split(".")
+        assert len(words) == 12 and all(words) and full.startswith(dots)
+        assert short == f"{dots}{words[0]}...{words[-1]}"
+        assert middle == f"{dots}{words[0]}.{words[1]}..{words[-2]}.{words[-1]}"
+        assert cw.mnemonym_to_atom(full) == cw.patp_to_int("~" + COMET)
+        # the default sponsor is attested whatever this ship is
+        assert not data["sponsor-groundwire-id"][0].startswith("..")
+
+
+def test_toml_reads_the_same_without_tomllib(root, monkeypatch):
+    cfg = layout.ShipConfig(name=COMET, sponsor="")
+    cfg.extra["note"] = 'a "b"'
+    cfg.save()
+    want = layout._read_toml(cfg.path)
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    assert layout._read_toml(cfg.path) == want
+    assert want["sponsor-groundwire-id"] == []
+
+
+def test_the_spawn_proof_settles_what_the_spawn_committed():
+    cfg = layout.ShipConfig(name=COMET)
+    sponsor = cw.patp_to_int("~" + COMET)
+    proof = {"snapshot": {"sponsor": sponsor, "fief": json.loads(json.dumps(cw.parse_fief_arg("1.2.3.4:34543")))}}
+    cfg.read_proof(proof)
+    assert (cfg.verified, cfg.sponsor, cfg.sponsor_verified, cfg.ames_port) == (False, "~" + COMET, False, 34543)
+    cfg.read_proof({**proof, "block_height": 900000, "sponsor_pass_hex": "0x1"})
+    assert cfg.verified and cfg.sponsor_verified
+    cfg.read_proof({"snapshot": {"sponsor": None, "fief": None}})
+    assert cfg.sponsor == ""
+
+
+def test_saving_never_makes_the_pier(root):
+    """vere refuses to create a pier in a directory that exists."""
+    cfg = layout.ShipConfig(name="marzod-marzod-marzod-marzod")
+    with pytest.raises(layout.GwError):
+        cfg.save()
+    layout.ShipConfig.load(cfg.name)
+    assert not cfg.pier.exists()
+
+
+def test_deleting_the_pier_deletes_the_ship(root):
+    import shutil
+    layout.ShipConfig(name=COMET).save()
+    assert COMET in layout.list_ships()
+    shutil.rmtree(root / "piers" / COMET)
+    assert COMET not in layout.list_ships()
+
+
+def test_a_first_boot_moves_its_files_in_once_vere_has_made_the_pier(tmp_path, monkeypatch):
+    from gw import commands
     monkeypatch.setattr(layout, "GW_DIR", tmp_path)
-    (tmp_path / "var").mkdir()
-    (tmp_path / "var" / "sampel.env").write_text(
-        "GW_NAME='sampel'\nGW_HTTP_PORT='8081'\nGW_AMES_PORT='40000'\nGW_DOMAIN='s.groundwire.me'\nGW_VPS='1'\n")
-    cfg = layout.ShipConfig.load("sampel")
-    assert (cfg.http_port, cfg.ames_port, cfg.domain, cfg.vps) == (8081, 40000, "s.groundwire.me", True)
+    md = tmp_path / "var" / "mint"
+    md.mkdir(parents=True)
+    (md / f"{COMET}-boot.feed").write_text("0w0")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "any.pill").touch()
+    cfg = layout.ShipConfig(name=COMET)
+    pier = tmp_path / "piers" / COMET
+
+    def vere(self, argv):
+        assert not pier.exists()                # or vere would refuse
+        (pier / ".urb").mkdir(parents=True)
+    monkeypatch.setattr(Ship, "spawn_detached", vere)
+    monkeypatch.setattr(commands.service, "kind", lambda: "detached")
+    monkeypatch.setattr(commands, "_wait_and_check", lambda ship, quiet: None)
+    monkeypatch.setattr(commands, "_after_start", lambda ship, **k: 0)
+    assert commands.first_boot(cfg, "0w0", {}, wait=False) == 0
+    assert {f.name for f in pier.iterdir()} == {".urb", "mint", "ship.log", "ship.toml"}
+    assert (pier / "mint" / f"{COMET}-boot.feed").exists()
+    assert [f.name for f in (tmp_path / "var").rglob("*") if f.is_file()] == []
 
 
 def test_validate_patp():
@@ -129,6 +218,8 @@ def test_peer_pool_hands_each_address_out_once(tmp_path, monkeypatch):
     monkeypatch.setattr(layout, "GW_DIR", tmp_path)
     monkeypatch.setattr(peers, "var_dir", lambda: tmp_path / "var")
     (tmp_path / "var").mkdir()
+    for n in "ab":
+        (tmp_path / "piers" / n).mkdir(parents=True)
     (tmp_path / "var" / "peerpool.txt").write_text("1.1.1.1\n2.2.2.2\n3.3.3.3\n")
     assert peers.pool_left("a") == 3
     assert peers.take("a", 2) == ["1.1.1.1", "2.2.2.2"]
@@ -140,8 +231,8 @@ def test_peer_pool_hands_each_address_out_once(tmp_path, monkeypatch):
 
 # ----------------------------------------------------------------- service --
 
-def test_systemd_unit_text_names_the_pier_and_restarts(tmp_path, monkeypatch):
-    monkeypatch.setattr(layout, "GW_DIR", tmp_path)
+def test_systemd_unit_text_names_the_pier_and_restarts(root, monkeypatch):
+    tmp_path = root
     monkeypatch.setattr(service, "kind", lambda: "systemd")
     monkeypatch.setattr(service, "_run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))
     monkeypatch.setattr(service, "_unit_path", lambda ship: tmp_path / "unit.service")
@@ -151,6 +242,7 @@ def test_systemd_unit_text_names_the_pier_and_restarts(tmp_path, monkeypatch):
     text = (tmp_path / "unit.service").read_text()
     assert "Restart=always" in text
     assert str(ship.pier) in text and "--http-port 8081" in text and "-p 34567" in text
+    assert f"ConditionPathExists={ship.pier}/.urb" in text
     assert "-c " not in text and "-G " not in text          # the restart form, never a boot
 
 
@@ -163,21 +255,16 @@ def test_populate_steps_are_named_and_ordered():
     assert all(s.agent for s in populate.STEPS)
 
 
-def test_a_step_with_nothing_to_do_never_waits_on_the_ship(tmp_path, monkeypatch):
-    """The real mint of 2026-11-05 spent minutes in wallet-sweep and armillary
-    waiting for %gw-btc on a busy ship, then found no change key and the
-    app switched off.  Decide that first."""
-    monkeypatch.setattr(layout, "GW_DIR", tmp_path)
-    monkeypatch.setattr(populate, "var_dir", lambda: tmp_path / "var")
-    (tmp_path / "var").mkdir()
-    cfg = layout.ShipConfig(name="sampel-palnet-sampel-palnet", armillary=False)
-    ship = Ship(cfg)
+def test_a_step_with_nothing_to_do_never_waits_on_the_ship(root, monkeypatch):
+    """The real mint of 2026-11-05 spent minutes in wallet-sweep waiting for
+    %gw-btc on a busy ship, then found no change key.  Decide that first."""
+    ship = Ship(layout.ShipConfig(name="sampel-palnet-sampel-palnet"))
     waited = []
     monkeypatch.setattr(ship, "wait_agent", lambda dude, tries=18, every=10: waited.append(dude) or False)
-    populate.run(populate.Context(ship=ship), only={"wallet-sweep", "armillary"})
+    populate.run(populate.Context(ship=ship), only={"wallet-sweep"})
     assert waited == []
-    (tmp_path / "var" / "mint").mkdir()
-    (tmp_path / "var" / "mint" / f"{cfg.name}-change.key.json").write_text("{}")
+    ship.cfg.mint_dir.mkdir()
+    (ship.cfg.mint_dir / f"{ship.name}-change.key.json").write_text("{}")
     populate.run(populate.Context(ship=ship), only={"wallet-sweep"})
     assert waited == ["gw-btc"]
 
@@ -318,6 +405,54 @@ def test_boot_sh_is_a_shim_that_translates_to_gw():
 
 
 # ---------------------------------------------------------------- releases --
+
+def _tarball(path, pill="gw-base.pill"):
+    import io
+    import tarfile
+    with tarfile.open(path, "w:gz") as tf:
+        for w in ("gw", "gw-vere", "comet_miner", "boot.sh", pill):
+            m = tarfile.TarInfo("./" + w)
+            m.size = 1
+            tf.addfile(m, io.BytesIO(b"1"))
+    return str(path)
+
+
+def test_a_release_is_its_files_in_bin_and_no_other_copy(tmp_path, monkeypatch):
+    from gw import release
+    gw = tmp_path / "gw"
+    monkeypatch.setattr(layout, "GW_DIR", gw)
+    monkeypatch.setattr(release, "GW_DIR", gw)
+    monkeypatch.setattr(release, "platform_tag", lambda: "macos-aarch64")
+    names = lambda: {f.name for f in (gw / "bin").iterdir()}  # noqa: E731
+    switched = []
+    release.install(from_file=_tarball(tmp_path / "1.tgz"), before_switch=lambda: switched.append(1))
+    assert names() == {"gw", "gw-vere", "comet_miner", "gw-base.pill"} and switched == [1]
+    assert layout.pill_file().name == "gw-base.pill"
+    # the next release's pill has another name: the old one goes with its release
+    tag = release.install(from_file=_tarball(tmp_path / "2.tgz", "groundwire.pill"))
+    assert names() == {"gw", "gw-vere", "comet_miner", "groundwire.pill"}
+    assert {f.name for f in gw.iterdir()} == {"bin", "var"}
+    assert not any(f.is_symlink() for f in (gw / "bin").iterdir()) and os.access(gw / "bin" / "gw", os.X_OK)
+    assert release.installed("macos-aarch64") == tag
+    # installing what is installed touches nothing and fetches nothing
+    monkeypatch.setattr(release, "fetch", lambda *a, **k: pytest.fail("downloaded"))
+    assert release.install(tag, before_switch=lambda: switched.append(2)) == tag and switched == [1]
+
+
+def test_any_pill_will_do_and_two_need_a_choice(root):
+    (root / "bin").mkdir()
+    with pytest.raises(layout.GwError, match="no pill"):
+        layout.pill_file()
+    (root / "bin" / "a.pill").touch()
+    assert layout.pill_file() == root / "bin" / "a.pill"
+    (root / "bin" / "b.pill").touch()
+    with pytest.raises(layout.GwError, match="--pill"):
+        layout.pill_file()
+    assert layout.pill_file(str(root / "bin" / "b.pill")).name == "b.pill"
+    with pytest.raises(layout.GwError):
+        layout.pill_file("nowhere.pill")
+
+
 # One rule, shared with the website's install.sh: the highest-versioned
 # promoted release; while none is promoted, the highest-versioned prerelease.
 

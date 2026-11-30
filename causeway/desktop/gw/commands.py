@@ -14,11 +14,13 @@ from pathlib import Path
 from . import domain, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
-from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, list_ships, mint_dir, pill_file,
-                     release_info, self_argv, the_ship, validate_patp, var_dir, vere_bin)
+from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, list_ships, mint_dir, pill_file, platform_tag,
+                     release_info, self_argv, spawn_proof, the_ship, validate_patp, vere_bin)
 from .ship import GoofError, Ship, strand
 
 MIN_FREE_GB = 20
+# set when gw has just installed a release and started over as the new gw
+REEXEC = "GW_RELEASE_READY"
 
 
 # ------------------------------------------------------------------ install --
@@ -37,6 +39,17 @@ def cmd_install(args) -> int:
     info("Mint a new comet:       gw mint")
     info("Start a comet you have:  gw start ~name")
     return 0
+
+
+def _become_installed_gw(argv: list[str]) -> None:
+    """Carry on as the gw just installed.  A frozen gw loads its modules out
+    of its own file as it goes, and that file has been replaced."""
+    if not getattr(sys, "frozen", False):
+        return
+    gw = GW_DIR / "bin" / "gw"
+    sys.stdout.flush()
+    env = dict(os.environ, **{REEXEC: "1", "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+    os.execve(gw, [str(gw)] + argv, env)
 
 
 def _preflight(new_pier: bool) -> None:
@@ -58,7 +71,7 @@ def _free_gb(p: Path) -> int | None:
 
 
 def _need_release() -> None:
-    if not vere_bin().exists() or not pill_file().exists():
+    if not vere_bin().exists():
         raise GwError(f"no release under {GW_DIR}; run `gw install` first")
 
 
@@ -66,46 +79,54 @@ def _need_release() -> None:
 
 def cmd_mint(args) -> int:
     ensure_layout()
-    if args.tag or args.prerelease or not vere_bin().exists():
+    if REEXEC not in os.environ and (args.tag or args.prerelease or not vere_bin().exists()):
         step("Installing the release")
-        good(f"Installed {release.install(args.tag or 'latest', prerelease=args.prerelease)}")
+        before = release.installed(platform_tag())
+        tag = release.install(args.tag or "latest", prerelease=args.prerelease)
+        good(f"Installed {tag}")
+        if tag != before:
+            _become_installed_gw(sys.argv[1:])
     _need_release()
     _preflight(new_pier=True)
+    pill_file(args.pill)            # before a mint that could not boot
     from .mint import mint
     return mint(args)
 
 
 # ---------------------------------------------------------- boot and start --
 
-def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool) -> int:
-    """Boot a new pier from the pill and the feed, then do what every start does."""
+def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill: str = "",
+               gateway: str = "", vps: bool = False) -> int:
+    """Boot a new pier from the pill and the feed, then do what every start
+    does."""
     ship = Ship(cfg)
     if ship.exists:
-        raise GwError(f"{ship.pier} already exists; `gw start {cfg.patp}` restarts it")
+        raise GwError(f"{ship.pier} already exists; `gw start '{cfg.patp}'` restarts it")
+    boot_pill = pill_file(pill)
     step("Booting your comet ")
     cfg.http_port = _free_http_port(cfg.http_port)
-    cfg.save()
     ship.log.parent.mkdir(parents=True, exist_ok=True)
     ship.log.write_text("")
     # the first boot is a plain process: the service unit takes over once the
     # pier exists, with the restart form (no -c/-w/-G/-B)
-    kind = service.kind()
-    with LogWindow(ship.log, from_start=True):
-        ship.spawn_detached(ship.fresh_argv(feed))
+    with LogWindow(ship.log, from_start=True) as window:
+        ship.spawn_detached(ship.fresh_argv(feed, boot_pill, gateway))
+        ship.wait_pier()
+        ship.settle()
+        window.path = ship.log
+        cfg.save()
         _wait_and_check(ship, quiet=True)
-        if kind != "detached":
+        if service.kind() != "detached":
             # hand the running pier to the service manager: stop the bootstrap
             # process, then let the unit start it (one short replay)
             if not ship.terminate():
-                raise GwError("the bootstrap vere did not exit; leaving the comet as it is. "
-                              f"Run `gw start {cfg.patp}` later to put it under {kind}.")
-            cfg.supervised = service.start(ship)
+                raise GwError("the comet did not stop after its first boot; leaving it as it is. "
+                              f"Run `gw stop '{cfg.patp}'` and `gw start '{cfg.patp}'` later, so that it "
+                              "restarts by itself.")
+            service.start(ship)
             _wait_and_check(ship, quiet=True)
-        else:
-            cfg.supervised = "detached"
-    cfg.save()
     good("Your comet is up")
-    return _after_start(ship, proof=proof, first_boot=True, wait=wait)
+    return _after_start(ship, proof=proof, first_boot=True, wait=wait, vps=vps)
 
 
 def cmd_start(args) -> int:
@@ -114,12 +135,6 @@ def cmd_start(args) -> int:
     name = validate_patp(args.comet) if args.comet else None
     cfg = the_ship(name)
     ship = Ship(cfg)
-    if args.port:
-        cfg.http_port = args.port
-    if args.ames_port:
-        cfg.ames_port = args.ames_port
-    if args.vps:
-        cfg.vps = True
     if not ship.exists:
         if not args.feed_file:
             raise GwError(f"no pier for {cfg.patp} under {GW_DIR}; a first boot needs --feed-file "
@@ -127,29 +142,47 @@ def cmd_start(args) -> int:
         feed = Path(args.feed_file).read_text().strip()
         if not feed.startswith("0w"):
             raise GwError("the feed must be a @uw atom (0w...), the one `causeway finalize` wrote")
-        proof = None
-        if args.proof:
-            proof = json.loads(Path(args.proof).read_text())
-            (var_dir() / f"{cfg.name}.proof.json").write_text(json.dumps(proof))
-        cfg.release = cfg.release or release_info().get("tag", "")
-        cfg.save()
-        return first_boot(cfg, feed, proof, wait=not args.no_wait)
+        proof = json.loads(Path(args.proof).read_text()) if args.proof else spawn_proof(cfg.name)
+        cfg.read_proof(proof or {})
+        _set_from_args(cfg, args)
+        _keep_proof(cfg, args.proof)
+        return first_boot(cfg, feed, proof, wait=not args.no_wait, pill=args.pill,
+                          gateway=args.gateway, vps=args.vps)
+    _set_from_args(cfg, args)
     step(f"Starting {cfg.patp}")
     if ship.running():
         info(f"already running (pid {ship.king_pid() or ship.serf_pid()})")
     else:
         cfg.http_port = _free_http_port(cfg.http_port)
         if args.detached:
+            ship.settle()
             ship.spawn_detached(ship.restart_argv())
-            cfg.supervised = "detached"
         else:
-            cfg.supervised = service.start(ship)
-        info(f"under {cfg.supervised}")
+            service.start(ship)
     cfg.save()
     with LogWindow(ship.log):
         _wait_and_check(ship, quiet=True)
     good(f"{cfg.patp} is up")
-    return _after_start(ship, proof=None, first_boot=False, wait=not args.no_wait)
+    return _after_start(ship, proof=None, first_boot=False, wait=not args.no_wait, vps=args.vps)
+
+
+def _keep_proof(cfg: ShipConfig, proof: str) -> None:
+    """Put a proof from elsewhere with the mint's files, which the first boot
+    moves into the pier."""
+    if not proof or spawn_proof(cfg.name):
+        return
+    mint_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    dest = mint_dir() / f"{cfg.name}-spawn.proof.json"
+    with open(dest, "w", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
+        fh.write(Path(proof).read_text())
+
+
+def _set_from_args(cfg: ShipConfig, args) -> None:
+    for k in ("ames_port", "loom"):
+        if getattr(args, k):
+            setattr(cfg, k, getattr(args, k))
+    if args.port:
+        cfg.http_port = args.port
 
 
 def _wait_and_check(ship: Ship, quiet: bool = False) -> None:
@@ -168,8 +201,7 @@ def _wait_and_check(ship: Ship, quiet: bool = False) -> None:
         good(f"up as {our}")
 
 
-def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool) -> int:
-    cfg = ship.cfg
+def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, vps: bool) -> int:
     # the setup steps write to a log, not the terminal: none of them is
     # anything the user has to act on now
     # the ship's own log scrolls by meanwhile, so a long step shows its work
@@ -178,45 +210,42 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool) -
     ctx = populate.Context(ship=ship, proof=proof, first_boot=first_boot)
     with LogWindow(ship.log):
         populate.run(ctx, only={"peer-discovery", "sponsor", "hi"}, log=log)
-        if cfg.bitcoin:
-            if not ship.has_desk("node"):
-                log("this release has no %node desk: the comet is up, but it cannot reach Bitcoin")
+        if not ship.has_desk("node"):
+            log("this release has no %node desk: the comet is up, but it cannot reach Bitcoin")
+        else:
+            have = ship.peer_count() if not first_boot else 0
+            if have and have >= 8:
+                # a restart keeps its peers; an address handed over twice
+                # is wasted (the client blacklists a burned seed for days)
+                log(f"the light client already has {have} peers; not re-seeding")
             else:
-                have = ship.peer_count() if not first_boot else 0
-                if have and have >= 8:
-                    # a restart keeps its peers; an address handed over twice
-                    # is wasted (the client blacklists a burned seed for days)
-                    log(f"the light client already has {have} peers; not re-seeding")
-                else:
-                    try:
-                        n = peers.seed(ship, log=log)
-                        log(f"handed {n} peer addresses to the light client")
-                    except Exception as e:                       # noqa: BLE001
-                        log(f"peer seeding: {e}")
+                try:
+                    n = peers.seed(ship, log=log)
+                    log(f"handed {n} peer addresses to the light client")
+                except Exception as e:                       # noqa: BLE001
+                    log(f"peer seeding: {e}")
         populate.run(ctx, only={"nostr-relay", "gw-group", "wallet-sweep", "armillary", "chorus-mcp"},
                      log=log)
     good("Your comet is set up")
-    if cfg.vps:
+    if vps:
         step("Getting your comet a domain name")
         dom = domain.ensure_domain(ship)
         if dom:
-            cfg.domain = dom
-            cfg.save()
             good(f"https://{dom}  (the certificate follows within minutes)")
     rc = 0
-    if wait and cfg.bitcoin:
+    if wait:
         try:
             rc = watch_sync(ship)
         except KeyboardInterrupt:
-            # the ship keeps running under the service manager
+            # the ship keeps running
             print()
     _summary(ship)
     return rc
 
 
 def _setup_log(ship: Ship):
-    """A logger that appends timestamped lines to var/<name>.setup.log."""
-    path = var_dir() / f"{ship.name}.setup.log"
+    """A logger that appends timestamped lines to the pier's setup.log."""
+    path = ship.pier / "setup.log"
 
     def log(msg: str) -> None:
         try:
@@ -249,12 +278,9 @@ APPS = [
 
 
 def _summary(ship: Ship) -> None:
-    """The installer's exit message.
-    """
-    cfg = ship.cfg
+    """The installer's exit message."""
     url = _ship_url(ship)
     on_path = release.ensure_on_path()
-    _write_readme(ship)
 
     def heading(text: str) -> None:
         print(f"\n{BOLD}{text}{NC}")
@@ -272,7 +298,7 @@ def _summary(ship: Ship) -> None:
     print("gw status   how your comet is doing")
     print("gw stop     stop your comet")
     print("gw start    start it again")
-    print("Your comet restarts by itself after a reboot" if cfg.supervised in ("systemd", "launchd")
+    print("Your comet restarts by itself after a reboot" if service.restarts(ship)
           else "Your comet does not restart by itself after a reboot")
 
     heading("What you can do")
@@ -285,28 +311,10 @@ def _summary(ship: Ship) -> None:
 
 
 def _ship_url(ship: Ship) -> str:
-    """The comet's groundwire.me name if %gw-dns gave it one, else localhost.
-    Eyre holds the name once it is bound, so ask eyre, not ship.toml."""
-    cfg = ship.cfg
-    dom = next((d for d in ship.domains(20) if d.endswith(".groundwire.me")), "") or cfg.domain
-    if dom and dom != cfg.domain:
-        cfg.domain = dom
-        cfg.save()
-    return f"https://{dom}" if dom else f"http://localhost:{cfg.http_port}"
-
-
-def _write_readme(ship: Ship) -> None:
-    """A note on disk of where everything is."""
-    cfg = ship.cfg
-    (GW_DIR / "README").write_text(
-        f"Your Groundwire comet: {cfg.patp}\n\n  pier:      {ship.pier}\n  log:  {ship.log}\n"
-        f"  settings:  {cfg.path}\n  web:       http://127.0.0.1:{cfg.http_port}\n"
-        + (f"  address:   https://{cfg.domain}\n" if cfg.domain else "")
-        + f"\n  gw status {cfg.patp}\n  gw code {cfg.patp}\n  gw stop {cfg.patp}\n  gw start {cfg.patp}\n\n"
-        f"The comet runs under {cfg.supervised or service.kind()}"
-        + (", which restarts it after a crash or a reboot.\n" if cfg.supervised in ("systemd", "launchd")
-           else "; nothing restarts it after a reboot.\n")
-        + "Identity custody: the proof and feed files in var/mint. Back those up.\n")
+    """The comet's groundwire.me name if it has one, else localhost.  Eyre
+    holds the name once it is bound, so ask eyre."""
+    dom = ship.domain(20)
+    return f"https://{dom}" if dom else f"http://localhost:{ship.cfg.http_port}"
 
 
 # --------------------------------------------------------------------- stop --
@@ -332,6 +340,9 @@ def cmd_restart(args) -> int:
     args.proof = ""
     args.port = 0
     args.ames_port = 0
+    args.loom = 0
+    args.gateway = ""
+    args.pill = ""
     args.vps = False
     args.no_wait = True
     args.detached = False
@@ -349,10 +360,11 @@ def cmd_status(args) -> int:
         print(json.dumps(d, indent=2))
         return 0
     step(f"Status of {cfg.patp}")
-    kv("Release", cfg.release or release_info().get('tag', '?'))
+    kv("Release", d["release"] or "?")
     kv("Pier", ship.pier)
+    kv("Log", d["log"])
     kv("Vere", 'pid %s' % (d['king'] or d['serf']) if d['running'] else 'not running')
-    kv("Service", d['service'])
+    kv("Restarts by itself", "yes" if service.restarts(ship) else "no")
     if d.get("event_log_age_s") is not None:
         kv("Event log", f"{d['event_log_age_s']}s since the last write")
     if d["running"] and d.get("answers"):
@@ -367,7 +379,7 @@ def cmd_status(args) -> int:
             kv("%gw-btc", d['ready'])
     elif d["running"]:
         info("the comet is up but not answering its control socket yet (booting, or very busy)")
-    kv("Web", f"http://127.0.0.1:{cfg.http_port}" + (f"   https://{cfg.domain}" if cfg.domain else ""))
+    kv("Web", f"http://127.0.0.1:{cfg.http_port}" + (f"   https://{d['domain']}" if d["domain"] else ""))
     if args.watch and d["running"]:
         return watch_sync(ship)
     return 0
@@ -439,8 +451,10 @@ def cmd_ships(args) -> int:
     for s in list_ships():
         cfg = ShipConfig.load(s)
         ship = Ship(cfg)
-        print(f"~{s}  {'running' if ship.running() else 'stopped'}  port {cfg.http_port}"
-              + (f"  https://{cfg.domain}" if cfg.domain else ""))
+        running = ship.running()
+        dom = ship.domain(5) if running and ship.answers(5) else ""
+        print(f"~{s}  {'running' if running else 'stopped'}  port {cfg.http_port}"
+              + (f"  https://{dom}" if dom else ""))
     return 0
 
 
@@ -496,9 +510,6 @@ def cmd_name(args) -> int:
     step(f"A name for {cfg.patp}")
     dom = domain.ensure_domain(ship)
     if dom:
-        cfg.domain = dom
-        cfg.vps = True
-        cfg.save()
         good(f"name: https://{dom}")
         return 0
     return 1
@@ -523,8 +534,8 @@ def cmd_populate(args) -> int:
     for s in populate.STEPS:
         if only and s.name not in only:
             continue
-        if s.once and ship.marker(s.name).exists():
-            ship.marker(s.name).unlink()
+        if s.once:
+            ship.marker(s.name).unlink(missing_ok=True)
     populate.run(populate.Context(ship=ship), only=only)
     return 0
 
@@ -536,19 +547,26 @@ def cmd_update(args) -> int:
     cfg = the_ship(validate_patp(args.comet) if args.comet else None)
     ship = Ship(cfg)
     step("Fetching the release")
-    tag = release.install(args.tag, "", args.from_file, prerelease=args.prerelease)
-    if cfg.release == tag and not args.from_file:
-        info("already on it")
+    before = release.installed(platform_tag())
     was_running = ship.running()
-    if was_running:
-        step(f"Restarting {cfg.patp} on {tag}")
-        if not service.stop(ship):
+
+    def stop_first() -> None:
+        if was_running and not service.stop(ship):
             raise GwError("the comet did not stop; not swapping the runtime under it")
-        cfg.supervised = service.start(ship)
+
+    tag = release.install(args.tag, "", args.from_file, prerelease=args.prerelease, before_switch=stop_first)
+    if tag == before and not args.from_file:
+        info(f"{tag} is already installed")
+    if was_running:
+        # nothing was switched, but this ship may predate what is installed
+        if ship.running():
+            stop_first()
+        step(f"Restarting {cfg.patp} on {tag}")
+        # start, as the new gw
+        _become_installed_gw(["start", cfg.patp, "--no-wait"])
+        service.start(ship)
         with LogWindow(ship.log):
             _wait_and_check(ship, quiet=True)
-    cfg.release = tag
-    cfg.save()
     good(f"{cfg.patp} is on {tag}; its desks follow the sponsor by OTA")
     return 0
 

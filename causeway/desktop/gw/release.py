@@ -1,10 +1,9 @@
-"""Releases: find, fetch, verify, unpack, switch.
+"""Releases: find, fetch, verify, install.
 
-Install layout: ``releases/<tag>/`` holds one unpacked tarball, ``current``
-points at the one in use, ``bin/`` holds symlinks into it.  A running ship
-keeps the binary it started with (Linux and macOS both keep an unlinked
-file alive), so switching ``current`` never pulls the runtime out from under
-a ship; ``gw update`` stops the ship first anyway.
+``bin/`` holds the one installed release; nothing else on disk is a copy of
+it.  Each file goes in with a rename, so a running ship keeps the binary it
+started with (Linux and macOS both keep an unlinked file alive) and uses the
+new one the next time it starts.
 """
 
 from __future__ import annotations
@@ -20,11 +19,13 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from .cli import info, warn
-from .layout import GW_DIR, RELEASE_REPO, GwError, platform_tag, write_release_info
+from .layout import GW_DIR, RELEASE_REPO, GwError, platform_tag, release_info, write_release_info
 
-WANT = ("gw-vere", "gw-base.pill", "comet_miner", "gw")
+# and one or more pills, by any name
+WANT = ("gw-vere", "comet_miner", "gw")
 
 
 def _get(url: str, timeout: float = 30) -> bytes:
@@ -76,28 +77,20 @@ def resolve_latest(repo: str = RELEASE_REPO, prerelease: bool = False) -> str:
         raise GwError(f"{e} in {repo} (https://github.com/{repo}/releases)") from e
 
 
-def fetch(tag: str, plat: str, redownload: bool = False, repo: str = RELEASE_REPO) -> Path:
+def fetch(tag: str, plat: str, dest: Path, repo: str = RELEASE_REPO) -> Path:
     asset = f"groundwire-{plat}.tar.gz"
-    dl = GW_DIR / "var" / "dl"
-    dl.mkdir(parents=True, exist_ok=True)
-    out = dl / f"{tag}-{asset}"
-    if out.exists() and not redownload:
-        return out
+    out = dest / asset
     url = f"https://github.com/{repo}/releases/download/{tag}/{asset}"
     info(f"Downloading {tag}")
-    part = out.with_suffix(".part")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "gw"})
-        with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as fh:
+        with urllib.request.urlopen(req, timeout=60) as r, open(out, "wb") as fh:
             shutil.copyfileobj(r, fh, 1 << 20)
     except urllib.error.HTTPError as e:
-        part.unlink(missing_ok=True)
         raise GwError(f"download failed ({e.code}). If {tag} has no {asset}, pick one that does: "
                       f"https://github.com/{repo}/releases") from e
     except Exception as e:
-        part.unlink(missing_ok=True)
         raise GwError(f"download failed: {e}") from e
-    os.replace(part, out)
     return out
 
 
@@ -136,33 +129,24 @@ def verify(tarball: Path, tag: str, plat: str, expect: str = "", repo: str = REL
     return got
 
 
-def unpack(tarball: Path, tag: str) -> Path:
-    """Unpack into releases/<tag>/ (older tarballs had one top-level directory)."""
-    dest = GW_DIR / "releases" / tag
-    if dest.exists() and all((dest / w).exists() for w in WANT):
-        return dest
-    tmp = Path(tempfile.mkdtemp(prefix=f".{tag}-", dir=str(GW_DIR / "releases")))
-    try:
-        with tarfile.open(tarball, "r:gz") as tf:
-            _safe_extract(tf, tmp)
-        if not (tmp / "gw-vere").exists():
-            tops = [d for d in tmp.iterdir() if d.is_dir()]
-            if len(tops) == 1 and (tops[0] / "gw-vere").exists():
-                for item in tops[0].iterdir():
-                    shutil.move(str(item), str(tmp / item.name))
-                tops[0].rmdir()
-        for w in ("gw-vere", "gw-base.pill"):
-            if not (tmp / w).exists():
-                raise GwError(f"the release tarball has no {w} in it")
-        for w in ("gw-vere", "comet_miner", "gw", "boot.sh"):
-            if (tmp / w).exists():
-                os.chmod(tmp / w, 0o755)
-        if dest.exists():
-            shutil.rmtree(dest)
-        os.replace(tmp, dest)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    return dest
+def unpack(tarball: Path, dest: Path) -> None:
+    """Unpack into the empty directory *dest* (older tarballs had one
+    top-level directory)."""
+    with tarfile.open(tarball, "r:gz") as tf:
+        _safe_extract(tf, dest)
+    if not (dest / "gw-vere").exists():
+        tops = [d for d in dest.iterdir() if d.is_dir()]
+        if len(tops) == 1 and (tops[0] / "gw-vere").exists():
+            for item in tops[0].iterdir():
+                shutil.move(str(item), str(dest / item.name))
+            tops[0].rmdir()
+    if not (dest / "gw-vere").exists():
+        raise GwError("the release tarball has no gw-vere in it")
+    if not any(dest.glob("*.pill")):
+        raise GwError("the release tarball has no pill in it")
+    for w in ("gw-vere", "comet_miner", "gw"):
+        if (dest / w).exists():
+            os.chmod(dest / w, 0o755)
 
 
 def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:
@@ -177,46 +161,59 @@ def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:
         tf.extractall(dest)
 
 
-def switch(dest: Path, tag: str, plat: str, sha: str) -> None:
-    """Point current/ and bin/ at this release."""
-    cur = GW_DIR / "current"
-    tmp = GW_DIR / ".current.tmp"
-    tmp.unlink(missing_ok=True)
-    os.symlink(dest, tmp)
-    os.replace(tmp, cur)
+def switch(src: Path, tag: str, plat: str, sha: str) -> None:
+    """Move an unpacked release into bin/."""
     bindir = GW_DIR / "bin"
     bindir.mkdir(parents=True, exist_ok=True)
-    for w in ("gw", "gw-vere", "comet_miner", "gw-base.pill"):
-        link = bindir / w
-        if (dest / w).exists():
-            if link.is_symlink() or link.exists():
-                link.unlink()
-            os.symlink(cur / w, link)
-    write_release_info(tag, plat, sha, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    pills = sorted(p.name for p in src.glob("*.pill"))
+    # the last release's pills go, whatever they were called; the owner's stay
+    for w in release_info().get("pills", "").split():
+        (bindir / w).unlink(missing_ok=True)
+    for w in [*WANT, *pills]:
+        if (src / w).exists():
+            os.replace(src / w, bindir / w)
+    write_release_info(tag, plat, sha, pills, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
-def install(tag: str = "latest", expect_sha: str = "", from_file: str = "",
-            redownload: bool = False, prerelease: bool = False) -> str:
+def installed(plat: str) -> str:
+    """The tag of the release in bin/, or "" when bin/ is not whole."""
+    info = release_info()
+    pills = info.get("pills", "").split()
+    whole = bool(pills) and all((GW_DIR / "bin" / w).is_file() for w in [*WANT, *pills])
+    return info.get("tag", "") if whole and info.get("platform") == plat else ""
+
+
+def install(tag: str = "latest", expect_sha: str = "", from_file: str = "", redownload: bool = False,
+            prerelease: bool = False, before_switch: Callable[[], None] | None = None) -> str:
     """Fetch (or take a file), verify, unpack, switch.  Returns the tag.
     ``prerelease`` only matters for ``latest``: take the newest build whether
-    or not it has been promoted."""
+    or not it has been promoted.  *before_switch* runs once the new release
+    is known to be good, before any file in bin/ changes."""
     plat = platform_tag()
-    if from_file:
-        tarball = Path(from_file).expanduser().resolve()
-        if not tarball.exists():
-            raise GwError(f"no such file: {tarball}")
-        if tag == "latest":
-            tag = "local-" + sha256_of(tarball)[:12]
+    GW_DIR.mkdir(parents=True, exist_ok=True)
+    # under GW_DIR, so that moving the files into bin/ is a rename
+    with tempfile.TemporaryDirectory(prefix=".install-", dir=str(GW_DIR)) as tmp:
+        if from_file:
+            tarball = Path(from_file).expanduser().resolve()
+            if not tarball.exists():
+                raise GwError(f"no such file: {tarball}")
+            if tag == "latest":
+                tag = "local-" + sha256_of(tarball)[:12]
+        elif tag == "latest":
+            tag = resolve_latest(prerelease=prerelease)
+        if tag == installed(plat) and not (from_file or redownload or expect_sha):
+            return tag
+        if not from_file:
+            tarball = fetch(tag, plat, Path(tmp))
         # a file handed over with a real tag (the website's installer does
         # this) is still checked against that release's SHA256SUMS
         sha = verify(tarball, "" if tag.startswith("local-") else tag, plat, expect_sha)
-    else:
-        if tag == "latest":
-            tag = resolve_latest(prerelease=prerelease)
-        tarball = fetch(tag, plat, redownload)
-        sha = verify(tarball, tag, plat, expect_sha)
-    dest = unpack(tarball, tag)
-    switch(dest, tag, plat, sha)
+        src = Path(tmp) / "release"
+        src.mkdir()
+        unpack(tarball, src)
+        if before_switch:
+            before_switch()
+        switch(src, tag, plat, sha)
     return tag
 
 

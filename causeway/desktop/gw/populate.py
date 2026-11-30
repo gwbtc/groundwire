@@ -2,7 +2,7 @@
 
 Each step has a name, a check and an apply, and prints one line.  Steps
 run in order on every start; a step that has succeeded once leaves a
-marker beside the pier and is skipped from then on (delete the marker to
+marker in the pier and is skipped from then on (delete the marker to
 re-run it).  ``gw populate`` re-runs them by hand; ``--only`` picks some.
 
 Where the step list grows (#174 node defaults, #134 per-app onboarding,
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .cli import info, warn
-from .layout import GwError, self_argv, var_dir
+from .layout import self_argv, spawn_proof
 from .ship import Ship, hoon_hex
 from .web import ShipWeb
 
@@ -39,7 +39,7 @@ class Context:
     web: ShipWeb | None = None
 
     def sponsor_pass_hex(self) -> str:
-        p = self.proof or _load_proof(self.ship)
+        p = self.proof or spawn_proof(self.ship.name)
         v = (p or {}).get("sponsor_pass_hex", "") or ""
         return v[2:] if v.startswith("0x") else v
 
@@ -48,14 +48,6 @@ class Context:
             w = ShipWeb(self.ship)
             self.web = w if w.login() else None
         return self.web
-
-
-def _load_proof(ship: Ship) -> dict | None:
-    p = var_dir() / f"{ship.name}.proof.json"
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return None
 
 
 @dataclass
@@ -140,8 +132,12 @@ def _shell_desks(ctx: Context) -> ShipWeb:
     raise RuntimeError("the hatchery has not synced in ten minutes")
 
 
+def _change_key(ctx: Context):
+    return ctx.ship.cfg.mint_dir / f"{ctx.ship.name}-change.key.json"
+
+
 def wallet_sweep(ctx: Context) -> str | None:
-    key = var_dir() / "mint" / f"{ctx.ship.name}-change.key.json"
+    key = _change_key(ctx)
     if not key.exists() or key.stat().st_size == 0:
         return None                              # nothing to move: not a mint, or done
     web = _shell_desks(ctx)
@@ -163,8 +159,6 @@ def wallet_sweep(ctx: Context) -> str | None:
 
 
 def armillary(ctx: Context) -> str | None:
-    if not ctx.ship.cfg.armillary:
-        return None
     web = _shell_desks(ctx)
     forge = web.forge_root()
     res = web.grub_tool("forge_create_repo",
@@ -247,7 +241,7 @@ def chorus_mcp(ctx: Context) -> str:
 
 
 def _no_change_key(ctx: Context) -> bool:
-    key = var_dir() / "mint" / f"{ctx.ship.name}-change.key.json"
+    key = _change_key(ctx)
     return not key.exists() or key.stat().st_size == 0
 
 
@@ -258,7 +252,7 @@ STEPS: list[Step] = [
     Step("nostr-relay", "nostrill", nostr_relay),
     Step("gw-group", "groups", gw_group),
     Step("wallet-sweep", "gw-btc", wallet_sweep, once=False, skip=_no_change_key),
-    Step("armillary", "gw-btc", armillary, skip=lambda ctx: not ctx.ship.cfg.armillary),
+    Step("armillary", "gw-btc", armillary),
     Step("chorus-mcp", "mcp-server", chorus_mcp),
 ]
 
@@ -289,4 +283,4 @@ def run(ctx: Context, only: set[str] | None = None, log: Callable[[str], None] |
         if line:
             say(line)
         if s.once:
-            marker.touch()
+            ctx.ship.mark(s.name)

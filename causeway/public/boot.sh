@@ -40,8 +40,6 @@ while [ $# -gt 0 ]; do
     --vps)                 args+=(--vps); shift ;;
     --headless)            args+=(--headless); shift ;;
     --resume)              args+=(--resume); shift ;;
-    --no-armillary)        args+=(--no-armillary); shift ;;
-    --no-bitcoin)          args+=(--no-bitcoin); shift ;;
     --no-wait|--detach)    args+=(--no-wait); shift ;;
     --status)              mode="status"; shift ;;
     --code)                mode="code"; shift ;;

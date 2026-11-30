@@ -14,7 +14,7 @@ import socket
 import time
 
 from . import noun as N
-from .layout import var_dir
+from .layout import pier_path, var_dir
 from .ship import Ship, ip_hoon
 
 SEEDS = [
@@ -45,7 +45,7 @@ def _pool_file():
 
 
 def _used_file(name: str):
-    return var_dir() / f"used-{name}.txt"
+    return pier_path(name) / ".gw" / "used-peers.txt"
 
 
 def _read(p) -> list[str]:
@@ -79,6 +79,7 @@ def take(name: str, n: int) -> list[str]:
     used = set(_read(_used_file(name)))
     ips = [ip for ip in _read(_pool_file()) if ip not in used][:n]
     if ips:
+        _used_file(name).parent.mkdir(mode=0o700, exist_ok=True)
         with open(_used_file(name), "a") as fh:
             fh.write("\n".join(ips) + "\n")
     return ips

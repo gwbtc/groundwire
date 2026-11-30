@@ -5,7 +5,8 @@ comet_miner from it); spawn (pick a funding UTXO, THEN mine, because the @p
 commits that outpoint); wait for the confirmation; finalize (bake the
 custody log into the feed: the first bootable feed); boot THAT feed.
 
-There is one boot.  The ship comes up under the service manager, gets its
+Files for a comet that has no pier yet are in var/mint, named for the comet;
+the first boot moves them into the pier.  The ship comes up, gets its
 setup pokes, its peers and (on a public server) its name, and stays up.
 """
 
@@ -13,18 +14,16 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-from . import peers, populate, service
+from . import nyms
 from .cli import good, info, step, warn
-from .layout import (GwError, MEMPOOL_API, ShipConfig, ensure_layout, list_ships, miner_bin,
-                     mint_dir, self_argv, validate_patp, var_dir)
-from .ship import Ship
+from .layout import (GwError, MEMPOOL_API, ShipConfig, ensure_layout, miner_bin, mint_dir, self_argv,
+                     validate_patp)
 
 
 def _tty() -> bool:
@@ -37,37 +36,38 @@ def mint(args) -> int:
     md.mkdir(parents=True, exist_ok=True)
     os.chmod(md, 0o700)
     raw = md / "spawn.feed"
-    baked = md / "boot.feed"
 
     if args.skip_attestation:
         name, feed = _mine_unattested(raw)
         proof = {}
+        os.replace(raw, md / f"{name}-spawn.feed")
     else:
         proof_path = _spawn(args, md, raw)
         proof = json.loads(Path(proof_path).read_text())
         name = validate_patp(proof.get("patp", ""))
+        # each comet keeps its own feed: the next mint must not write over it
+        spawn_feed, baked = md / f"{name}-spawn.feed", md / f"{name}-boot.feed"
+        os.replace(raw, spawn_feed)
         good("Minted your comet")
         step("Waiting for Bitcoin to confirm your comet")
         r = subprocess.run(self_argv() + ["causeway", "finalize", str(proof_path),
-                                          "--feed-file", str(raw), "--out-feed", str(baked)],
+                                          "--feed-file", str(spawn_feed), "--out-feed", str(baked)],
                            stdin=None if _tty() else subprocess.DEVNULL)
         if r.returncode != 0 or not baked.exists() or baked.stat().st_size == 0:
             raise GwError("causeway finalize failed. Your comet is minted and on chain; nothing is lost. "
-                          f"Re-run:\n      gw causeway finalize {proof_path} --feed-file {raw} --out-feed {baked}\n"
-                          f"    then  gw start ~{name} --feed-file {baked} --proof {proof_path}")
+                          f"Re-run:\n      gw causeway finalize {proof_path} --feed-file {spawn_feed} "
+                          f"--out-feed {baked}\n"
+                          f"    then  gw start '~{name}' --feed-file {baked} --proof {proof_path}")
         good("Confirmed")
         feed = baked.read_text().strip()
-        # keep the proof beside the pier: every start reads the sponsor's attestation from it
-        (var_dir() / f"{name}.proof.json").write_text(json.dumps(proof))
+        # finalize recorded the confirmation in the proof
+        proof = json.loads(Path(proof_path).read_text())
 
     cfg = ShipConfig(name=name)
-    cfg.release = _installed_tag()
-    cfg.vps = bool(args.vps)
-    cfg.armillary = not args.no_armillary
-    cfg.bitcoin = not args.no_bitcoin
-    cfg.peer_discovery = not (proof.get("peer_discovery") is False)
     if args.sponsor:
-        cfg.sponsor = args.sponsor
+        cfg.sponsor = nyms.to_patp(args.sponsor)
+        cfg.sponsor_verified = False
+    cfg.read_proof(proof)
     if args.port:
         cfg.http_port = args.port
     if args.ames_port:
@@ -76,18 +76,10 @@ def mint(args) -> int:
         cfg.ames_port = int(args.fief.rsplit(":", 1)[1])
     if args.loom:
         cfg.loom = args.loom
-    if args.gateway:
-        cfg.gateway = args.gateway
-    cfg.created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    cfg.save()
 
     from .commands import first_boot
-    return first_boot(cfg, feed, proof, wait=not args.no_wait)
-
-
-def _installed_tag() -> str:
-    from .layout import release_info
-    return release_info().get("tag", "")
+    return first_boot(cfg, feed, proof, wait=not args.no_wait, pill=args.pill, gateway=args.gateway,
+                      vps=args.vps)
 
 
 def _spawn(args, md: Path, raw: Path) -> Path:
@@ -122,7 +114,7 @@ def _spawn(args, md: Path, raw: Path) -> Path:
                           f"      {_proof_txid(proof)}\n    Nothing was spent and nothing was booted. If your "
                           "wallet did broadcast it, wait a minute and finish by hand:\n"
                           f"      gw causeway finalize {proof} --feed-file {proof.with_suffix('.feed')} "
-                          f"--out-feed {raw.parent / 'boot.feed'}")
+                          f"--out-feed {raw.parent / (proof.name.split('-spawn')[0] + '-boot.feed')}")
         feedf = proof.with_suffix(".feed")
         raw.write_bytes(feedf.read_bytes())
         os.chmod(raw, 0o600)

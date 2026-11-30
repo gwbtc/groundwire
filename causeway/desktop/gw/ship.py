@@ -19,7 +19,8 @@ from pathlib import Path
 
 from . import noun as N
 from .connsock import ConnSock, ConnError, GoofError
-from .layout import GW_DIR, GwError, ShipConfig, pill_file, piers_dir, var_dir, vere_bin
+from .layout import (DEFAULT_GATEWAY, GwError, ShipConfig, pier_path, release_info,
+                     settle_mint, var_dir, vere_bin)
 
 STRAND_HEAD = (
     "=/  m  (strand ,vase)\n"
@@ -57,10 +58,7 @@ class Ship:
     # ------------------------------------------------------------ places --
     @property
     def pier(self) -> Path:
-        p = piers_dir() / self.name
-        if not p.exists() and (GW_DIR / self.name / ".urb").exists():
-            return GW_DIR / self.name          # the pre-2026.8 flat layout
-        return p
+        return pier_path(self.name)
 
     @property
     def exists(self) -> bool:
@@ -68,17 +66,30 @@ class Ship:
 
     @property
     def log(self) -> Path:
-        p = var_dir() / f"{self.name}.log"
-        if not p.exists() and (GW_DIR / f"{self.name}.log").exists():
-            return GW_DIR / f"{self.name}.log"
-        return p
+        """In the pier; in var/ while a first boot has yet to make the pier."""
+        p, early = self.pier / "ship.log", var_dir() / f"{self.name}.log"
+        return p if p.exists() or (self.pier.is_dir() and not early.exists()) else early
+
+    def settle(self) -> None:
+        """Move what was kept outside the pier until it existed into it: the
+        log, which vere keeps writing to, and the mint's files."""
+        log = self.log
+        if log.parent != self.pier and log.exists():
+            os.replace(log, self.pier / "ship.log")
+        settle_mint(self.name)
 
     @property
     def sock(self) -> Path:
         return self.pier / ".urb" / "conn.sock"
 
     def marker(self, what: str) -> Path:
-        return var_dir() / f"{self.name}.{what}"
+        """A file in the pier that says a setup step is done, or not wanted."""
+        return self.pier / ".gw" / what
+
+    def mark(self, what: str) -> None:
+        m = self.marker(what)
+        m.parent.mkdir(mode=0o700, exist_ok=True)
+        m.touch()
 
     # --------------------------------------------------------- processes --
     def _ps(self) -> list[tuple[int, str]]:
@@ -135,10 +146,10 @@ class Ship:
         args += ["--http-port", str(self.cfg.http_port), str(self.pier)]
         return args
 
-    def fresh_argv(self, feed: str) -> list[str]:
+    def fresh_argv(self, feed: str, pill: Path, gateway: str = "") -> list[str]:
         args = [str(vere_bin()), "-t", "--loom", str(self.cfg.loom),
-                "-c", str(self.pier), "-w", self.name, "-G", feed, "-B", str(pill_file()),
-                "--http-port", str(self.cfg.http_port), "--gateway", self.cfg.gateway]
+                "-c", str(self.pier), "-w", self.name, "-G", feed, "-B", str(pill),
+                "--http-port", str(self.cfg.http_port), "--gateway", gateway or DEFAULT_GATEWAY]
         if self.cfg.ames_port:
             args += ["-p", str(self.cfg.ames_port)]
         return args
@@ -253,6 +264,18 @@ class Ship:
             time.sleep(every)
         return False
 
+    def wait_pier(self, limit: int = 600) -> None:
+        """Until a first boot has made the pier."""
+        waited = 0.0
+        while not self.exists:
+            if waited > 5 and not self.running():
+                raise GwError(f"gw-vere exited before it made the pier. The last lines of {self.log}:\n"
+                              + "\n".join(self._log_tail(15).splitlines()[-15:]))
+            if waited >= limit:
+                raise GwError(f"no pier after {limit // 60} minutes. See {self.log}")
+            time.sleep(0.5)
+            waited += 0.5
+
     def wait_up(self, limit: int = 3600, on_tick=None) -> None:
         """Until the ship answers over conn.sock; raises with the log's tail
         when vere died or the feed was refused."""
@@ -334,6 +357,10 @@ class Ship:
                 out.append(".".join(reversed(parts)))
         return out
 
+    def domain(self, timeout: float = 120.0) -> str:
+        """The ship's groundwire.me name, or ""."""
+        return next((d for d in self.domains(timeout) if d.endswith(".groundwire.me")), "")
+
     def status(self) -> dict:
         d: dict = {
             "ship": self.cfg.patp,
@@ -343,12 +370,14 @@ class Ship:
             "serf": self.serf_pid(),
             "event_log_age_s": self.evt_age() if self.exists else None,
             "http_port": self.cfg.http_port,
-            "release": self.cfg.release,
-            "domain": self.cfg.domain or None,
+            "release": release_info().get("tag", ""),
+            "log": str(self.log),
+            "domain": None,
         }
         if d["running"] and self.answers(20):
             d["answers"] = True
             d["identity"] = self.our(60)
+            d["domain"] = self.domain() or None
             d["synced"] = self.synced()
             d["best_block"] = self.best_block()
             d["peers"] = self.peer_count()

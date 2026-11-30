@@ -1,7 +1,7 @@
 """``gw``: one command for a Groundwire comet.
 
 Every subcommand does its job and exits.  Nothing here stays running: the
-ship runs under the operating system's service manager (see service.py).
+operating system keeps the ship running (see service.py).
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="take the newest build even if it has not been promoted yet")
     s.add_argument("--sha256", default="", help="require the tarball to have this digest")
     s.add_argument("--from-file", default="", help="install this tarball instead of downloading one")
-    s.add_argument("--redownload", action="store_true")
+    s.add_argument("--redownload", action="store_true", help="install the release again even if it is the one installed")
 
     s = sub.add_parser("mint", help="mint a new comet and leave it running")
     s.add_argument("--invite", default="", metavar="CODE", help="spend a prepaid invite")
@@ -172,23 +172,25 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ames-port", type=int, default=0)
     s.add_argument("--loom", type=int, default=0)
     s.add_argument("--gateway", default="")
-    s.add_argument("--no-armillary", action="store_true")
-    s.add_argument("--no-bitcoin", action="store_true", help="boot only: no peers, no sync")
+    s.add_argument("--pill", default="", metavar="PATH", help="the pill to boot (default: the one in bin/)")
     s.add_argument("--no-wait", action="store_true", help="do not watch the sync after booting")
     s.add_argument("--version", dest="tag", default="",
                    help="release to install first (default: what is installed, else the current release)")
     s.add_argument("--prerelease", action="store_true",
                    help="install the newest build first, promoted or not")
 
-    s = sub.add_parser("start", help="start a ship under the service manager")
+    s = sub.add_parser("start", help="start a ship")
     s.add_argument("comet", nargs="?")
     s.add_argument("--feed-file", default="", help="first boot: the baked feed from a finished mint")
     s.add_argument("--proof", default="", help="first boot: the spawn proof (sponsor attestation)")
     s.add_argument("--port", type=int, default=0)
     s.add_argument("--ames-port", type=int, default=0)
-    s.add_argument("--vps", action="store_true")
+    s.add_argument("--loom", type=int, default=0)
+    s.add_argument("--gateway", default="", help="first boot: the gateway to boot through")
+    s.add_argument("--pill", default="", metavar="PATH", help="first boot: the pill to boot (default: the one in bin/)")
+    s.add_argument("--vps", action="store_true", help="public server: get a groundwire.me name and certificate")
     s.add_argument("--no-wait", action="store_true")
-    s.add_argument("--detached", action="store_true", help="no service manager: a plain background process")
+    s.add_argument("--detached", action="store_true", help="a plain background process that does not restart by itself")
 
     s = sub.add_parser("stop", help="stop a ship, in the safe order")
     s.add_argument("comet", nargs="?")

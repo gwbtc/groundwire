@@ -54,7 +54,7 @@ def ensure_port80(http_port: int) -> bool:
 
 
 def ensure_dns_desk(ship: Ship) -> bool:
-    if not ship.has_desk("dns"):
+    if not ship.has_desk("dns") and ship.cfg.sponsor:
         info(f"%dns is not on this ship; installing it from {ship.cfg.sponsor}")
         try:
             ship.poke("hood", "kiln-install", f"!>([%dns {ship.cfg.sponsor} %dns])", timeout=600)
@@ -65,13 +65,6 @@ def ensure_dns_desk(ship: Ship) -> bool:
     warn("%dns is not running after 3 minutes (still installing from the sponsor, or the sponsor is "
          "unreachable); no name this time. Run `gw name` again later.")
     return False
-
-
-def groundwire_domain(ship: Ship) -> str:
-    for d in ship.domains():
-        if d.endswith("groundwire.me"):
-            return d
-    return ""
 
 
 NAME_STRAND = """;<  =bowl:spider  bind:m  get-bowl
@@ -91,7 +84,7 @@ def ensure_domain(ship: Ship) -> str:
     ensure_port80(ship.cfg.http_port)
     if not ensure_dns_desk(ship):
         return ""
-    have = groundwire_domain(ship)
+    have = ship.domain()
     if have:
         return have
     ip = public_ip()
@@ -114,7 +107,7 @@ def ensure_domain(ship: Ship) -> str:
         return ""
     name = _domain_from_noun(r)
     if not name:
-        name = groundwire_domain(ship)
+        name = ship.domain()
     return name
 
 
