@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import domain, net, peers, populate, release, service
+from . import completion, domain, net, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
 from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, ensure_layout, find_ship, list_ships, mint_dir,
@@ -69,6 +69,7 @@ def cmd_install(args) -> int:
     tag = release.install(args.tag, args.sha256, args.from_file, args.redownload,
                           prerelease=args.prerelease)
     on_path = release.ensure_on_path()
+    completion.install()
     # the website's installer says what happens next itself
     if os.environ.get("GW_INSTALLER"):
         return 0
@@ -612,6 +613,7 @@ def cmd_update(args) -> int:
             _become_installed_gw(sys.argv[1:])
     tag = release.installed(platform_tag())
     release.ensure_on_path()
+    completion.install()
     vere = GW_DIR / "bin" / "gw-vere"
     if ship:
         _move_to(ship, vere, tag)

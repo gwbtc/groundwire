@@ -451,6 +451,7 @@ def updating(root, monkeypatch):
     monkeypatch.setattr(release, "installed", lambda plat: "t1" if "1.1" in (root / "bin/gw-vere").read_text() else "t0")
     monkeypatch.setattr(release, "install", lambda *a, **k: _vere(root / "bin" / "gw-vere", "1.1") and "t1")
     monkeypatch.setattr(release, "ensure_on_path", lambda: True)
+    monkeypatch.setattr(commands.completion, "install", lambda: None)
     monkeypatch.setattr(Ship, "running", lambda self: self.name in up)
     monkeypatch.setattr(service, "stop", lambda ship: did.append(("stop", ship.name)) or not up.discard(ship.name))
     monkeypatch.setattr(service, "start", lambda ship: did.append(("start", ship.name)) or up.add(ship.name))
@@ -1092,3 +1093,56 @@ def test_every_https_request_goes_through_net():
     for p in (HERE / "gw").glob("*.py"):
         if p.name not in ("net.py", "web.py"):      # web.py asks the ship on this machine
             assert "urllib.request.urlopen" not in p.read_text(), p.name
+
+
+# -------------------------------------------------------------- completion --
+
+@pytest.mark.parametrize("shell", ["zsh", "bash", "fish"])
+def test_the_completion_script_is_valid_and_complete(shell, tmp_path):
+    import shutil
+    from gw import completion
+    cmds = completion.commands(cli.build_parser())
+    text = getattr(completion, shell)(cmds)
+    assert "start" in text and ("--skip-attestation" in text or "-l skip-attestation" in text)
+    assert not any(h in [c.name for c in cmds] for h in cli.HIDDEN)
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell} here")
+    (tmp_path / "script").write_text(text)
+    r = subprocess.run([shell, "-n", str(tmp_path / "script")], capture_output=True, text=True)
+    assert r.returncode == 0 and not r.stderr, r.stderr
+
+
+def test_bash_completes_commands_flags_and_the_folders_in_piers(root, tmp_path):
+    from gw import completion
+    script = tmp_path / "gw.bash"
+    script.write_text(completion.bash(completion.commands(cli.build_parser())))
+    (root / "piers" / "my ship").mkdir()
+
+    def tab(*words):
+        ask = ('source "$0"; COMP_WORDS=("$@"); COMP_CWORD=$(($#-1)); _gw; '
+               'for w in ${COMPREPLY[@]+"${COMPREPLY[@]}"}; do echo "$w"; done')
+        r = subprocess.run(["bash", "-c", ask, str(script), "gw", *words], capture_output=True, text=True, check=True,
+                           env={**os.environ, "GROUNDWIRE_DIR": str(root)})
+        return r.stdout.splitlines()
+    assert tab("sta") == ["start", "status"]
+    assert sorted(tab("start", "")) == sorted([COMET, OTHER, "my\\ ship"])
+    assert tab("stop", "los") == [COMET]
+    assert tab("start", "--po") == ["--port"]
+    assert tab("invite", "") == ["create", "show"]
+    assert tab("version", "") == tab("start", "--port", "") == []
+
+
+@pytest.mark.parametrize("shell, where", [("zsh", "gw/completions/gw.zsh"), ("fish", ".config/fish/completions/gw.fish"),
+                                          ("bash", ".local/share/bash-completion/completions/gw")])
+def test_completion_is_installed_for_the_login_shell_only(shell, where, tmp_path, monkeypatch):
+    from gw import completion
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SHELL", f"/bin/{shell}")
+    monkeypatch.setattr(completion, "GW_DIR", tmp_path / "gw")
+    (tmp_path / ".zshrc").write_text("# mine\n")
+    for _ in range(2):
+        completion.install()
+    assert [p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()
+            and p.name != ".zshrc"] == [where]
+    rc = (tmp_path / ".zshrc").read_text()
+    assert rc.count("source") == (1 if shell == "zsh" else 0) and rc.startswith("# mine\n")

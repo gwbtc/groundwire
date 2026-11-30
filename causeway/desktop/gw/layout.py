@@ -11,6 +11,7 @@ One install root (``~/.groundwire``; ``$GROUNDWIRE_DIR`` moves it for tests):
         mint/                proofs, feeds and the change key (0700)
         .gw/                 markers for setup steps that are done
     var/                 release.txt, the Bitcoin peer pool, mints not yet booted
+    completions/         zsh's tab completion
 
 Nothing outside a pier says anything about a ship: what gw knows about the
 ships on this machine it reads out of ``piers/``.
