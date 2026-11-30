@@ -385,6 +385,67 @@ def test_a_ship_is_running_on_its_own_vere_or_the_installed_one(root, monkeypatc
         assert (ship.king_pid(), ship.serf_pid()) == (king, serf), args
 
 
+@pytest.fixture
+def updating(root, monkeypatch):
+    """gw update over two ships on 1.0, COMET running, with 1.1 to install."""
+    from gw import commands, release
+    up, did = {COMET}, []
+    monkeypatch.setattr(commands, "GW_DIR", root)
+    monkeypatch.setattr(commands, "platform_tag", lambda: "macos-aarch64")
+    monkeypatch.setattr(release, "installed", lambda plat: "t1" if "1.1" in (root / "bin/gw-vere").read_text() else "t0")
+    monkeypatch.setattr(release, "install", lambda *a, **k: _vere(root / "bin" / "gw-vere", "1.1") and "t1")
+    monkeypatch.setattr(release, "ensure_on_path", lambda: True)
+    monkeypatch.setattr(Ship, "running", lambda self: self.name in up)
+    monkeypatch.setattr(service, "stop", lambda ship: did.append(("stop", ship.name)) or not up.discard(ship.name))
+    monkeypatch.setattr(service, "start", lambda ship: did.append(("start", ship.name)) or up.add(ship.name))
+    monkeypatch.setattr(commands, "_wait_and_check", lambda ship, quiet: None)
+    monkeypatch.setattr(commands, "_after_start", lambda ship, **k: 0)
+    _vere(root / "bin" / "gw-vere", "1.0")
+    for s in (COMET, OTHER):
+        layout.ShipConfig(name=s).save()
+        Ship(layout.ShipConfig(name=s)).dock()
+    return root, up, did
+
+
+def _has(root, ship):
+    return "1.1" if "1.1" in (root / "piers" / ship / ".run").read_text() else "1.0"
+
+
+def test_update_alone_touches_no_ship(updating, capsys):
+    root, up, did = updating
+    assert cli.main(["update"]) == 0
+    assert did == [] and (_has(root, COMET), _has(root, OTHER)) == ("1.0", "1.0")
+    out = capsys.readouterr().out
+    assert f"gw update {COMET}" in out and f"gw update {OTHER}" in out
+
+
+def test_update_moves_the_ship_it_names_and_no_other(updating, capsys):
+    root, up, did = updating
+    assert cli.main(["update", "~" + COMET]) == 0
+    assert did == [("stop", COMET), ("start", COMET)] and (_has(root, COMET), _has(root, OTHER)) == ("1.1", "1.0")
+    assert f"gw update {OTHER}" in capsys.readouterr().out
+    # a stopped ship stays stopped, and a second time there is nothing to do
+    assert cli.main(["update", OTHER]) == cli.main(["update", COMET]) == 0
+    assert len(did) == 2 and up == {COMET} and _has(root, OTHER) == "1.1"
+
+
+def test_a_ship_that_cannot_be_moved_keeps_running_as_it_was(updating, monkeypatch):
+    root, up, did = updating
+
+    def no(self, vere=None):
+        raise layout.GwError("disk full")
+    monkeypatch.setattr(Ship, "dock", no)
+    with pytest.raises(SystemExit):
+        cli.main(["update", COMET])
+    assert did == [("stop", COMET), ("start", COMET)] and up == {COMET} and _has(root, COMET) == "1.0"
+    monkeypatch.setattr(service, "stop", lambda ship: False)
+    with pytest.raises(SystemExit):
+        cli.main(["update", COMET])
+    assert len(did) == 2
+    with pytest.raises(SystemExit):
+        cli.main(["update", "nobody"])
+
+
 # ---------------------------------------------------------------- populate --
 
 def test_populate_steps_are_named_and_ordered():
@@ -610,9 +671,8 @@ def test_a_release_is_its_files_in_bin_and_no_other_copy(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "GW_DIR", gw)
     monkeypatch.setattr(release, "platform_tag", lambda: "macos-aarch64")
     names = lambda: {f.name for f in (gw / "bin").iterdir()}  # noqa: E731
-    switched = []
-    release.install(from_file=_tarball(tmp_path / "1.tgz"), before_switch=lambda: switched.append(1))
-    assert names() == {"gw", "gw-vere", "comet_miner", "gw-base.pill"} and switched == [1]
+    release.install(from_file=_tarball(tmp_path / "1.tgz"))
+    assert names() == {"gw", "gw-vere", "comet_miner", "gw-base.pill"}
     assert layout.pill_file().name == "gw-base.pill"
     # the next release's pill has another name: the old one goes with its release
     tag = release.install(from_file=_tarball(tmp_path / "2.tgz", "groundwire.pill"))
@@ -622,7 +682,7 @@ def test_a_release_is_its_files_in_bin_and_no_other_copy(tmp_path, monkeypatch):
     assert release.installed("macos-aarch64") == tag
     # installing what is installed touches nothing and fetches nothing
     monkeypatch.setattr(release, "fetch", lambda *a, **k: pytest.fail("downloaded"))
-    assert release.install(tag, before_switch=lambda: switched.append(2)) == tag and switched == [1]
+    assert release.install(tag) == tag
 
 
 def test_any_pill_will_do_and_two_need_a_choice(root):

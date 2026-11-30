@@ -154,9 +154,9 @@ def _columns(rows: list[tuple[str, str]], width: int = 80) -> list[str]:
 class Parser(argparse.ArgumentParser):
     """argparse, with gw's own help and errors."""
 
-    def __init__(self, *args, text: str = "", **kw):
+    def __init__(self, *args, text: str = "", detail: str = "", **kw):
         super().__init__(*args, **kw)
-        self.text = text
+        self.text, self.detail = text, detail
 
     def _commands(self) -> argparse._SubParsersAction | None:
         return next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
@@ -180,8 +180,8 @@ class Parser(argparse.ArgumentParser):
 
     def format_help(self) -> str:
         out = [self.format_usage().rstrip()]
-        if self.text:
-            out += ["", *textwrap.wrap(self.text, 80, initial_indent="  ", subsequent_indent="  ")]
+        for para in filter(None, (self.text, self.detail)):
+            out += ["", *textwrap.wrap(para, 80, initial_indent="  ", subsequent_indent="  ")]
         cmds = self._commands()
         if cmds:
             out += ["", *_columns([(n, p.text) for n, p in cmds.choices.items() if n not in HIDDEN])]
@@ -211,8 +211,8 @@ def build_parser() -> Parser:
     p.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", metavar="<command>", parser_class=Parser)
 
-    def command(name: str, text: str, ship: bool = False) -> Parser:
-        s = sub.add_parser(name, text=text)
+    def command(name: str, text: str, ship: bool = False, detail: str = "") -> Parser:
+        s = sub.add_parser(name, text=text, detail=detail)
         if ship:
             s.add_argument("comet", nargs="?", metavar="<ship>")
         return s
@@ -300,7 +300,9 @@ def build_parser() -> Parser:
     s = command("mine", "vanity mining: what it costs and how to ask for it")
     s.add_argument("--prefix", default="", metavar="<letters>", help="the prefix you want")
 
-    s = command("update", "update groundwire", ship=True)
+    s = command("update", "update groundwire", ship=True,
+                detail="name a ship to move it to the new release too, restarting it if it is running; "
+                       "every other ship stays as it is")
     release_flags(s, "latest", "release to move to (default: the newest promoted one)")
     s.add_argument("--from-file", default="", metavar="<path>", help="install this tarball, download nothing")
 

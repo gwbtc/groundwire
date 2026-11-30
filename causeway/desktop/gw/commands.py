@@ -185,13 +185,19 @@ def cmd_start(args) -> int:
         return first_boot(cfg, feed, proof, wait=not args.no_wait, pill=args.pill,
                           gateway=args.gateway, vps=args.vps)
     _set_from_args(cfg, args)
+    return _start_pier(ship, wait=not args.no_wait, vps=args.vps, detached=args.detached)
+
+
+def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = False) -> int:
+    """Start a ship that has a pier, and do what every start does."""
+    cfg = ship.cfg
     step(f"Starting {cfg.name}")
     if ship.running():
         info(f"already running (pid {ship.king_pid() or ship.serf_pid()})")
     else:
         cfg.http_port = _free_http_port(cfg.http_port)
         ship.ensure_docked()
-        if args.detached:
+        if detached:
             ship.settle()
             ship.spawn_detached(ship.restart_argv())
         else:
@@ -200,7 +206,7 @@ def cmd_start(args) -> int:
     with LogWindow(ship.log):
         _wait_and_check(ship, quiet=True)
     good(f"{cfg.name} is up")
-    return _after_start(ship, proof=None, first_boot=False, wait=not args.no_wait, vps=args.vps)
+    return _after_start(ship, proof=None, first_boot=False, wait=wait, vps=vps)
 
 
 def _keep_proof(cfg: ShipConfig, proof: str) -> None:
@@ -567,31 +573,53 @@ def cmd_populate(args) -> int:
 
 def cmd_update(args) -> int:
     ensure_layout()
-    ship = _any_ship(args.comet)
-    step("Fetching the release")
-    before = release.installed(platform_tag())
-    was_running = ship.running()
-
-    def stop_first() -> None:
-        if was_running and not service.stop(ship):
-            raise GwError("the comet did not stop; not swapping the runtime under it")
-
-    tag = release.install(args.tag, "", args.from_file, prerelease=args.prerelease, before_switch=stop_first)
-    if tag == before and not args.from_file:
-        info(f"{tag} is already installed")
-    if was_running:
-        # nothing was switched, but this ship may predate what is installed
-        if ship.running():
-            stop_first()
-        step(f"Restarting {ship.name} on {tag}")
-        ship.dock(GW_DIR / "bin" / "gw-vere")
-        # start, as the new gw
-        _become_installed_gw(["start", ship.name, "--no-wait"])
-        service.start(ship)
-        with LogWindow(ship.log):
-            _wait_and_check(ship, quiet=True)
-    good(f"{ship.name} is on {tag}; its desks follow the sponsor by OTA")
+    # a bad name should fail before the download
+    ship = Ship(ShipConfig.load(find_ship(args.comet))) if args.comet else None
+    if ship and not ship.exists:
+        raise GwError(f"{ship.name} has not been booted; it will boot on the release installed then")
+    if REEXEC not in os.environ:
+        step("Fetching the release")
+        before = release.installed(platform_tag())
+        tag = release.install(args.tag, "", args.from_file, prerelease=args.prerelease)
+        if tag == before and not args.from_file:
+            info(f"{tag} is already installed")
+        else:
+            good(f"Installed {tag}")
+            # the rest as the new gw
+            _become_installed_gw(sys.argv[1:])
+    tag = release.installed(platform_tag())
+    release.ensure_on_path()
+    vere = GW_DIR / "bin" / "gw-vere"
+    if ship:
+        _move_to(ship, vere, tag)
+    behind = [s for s in (Ship(ShipConfig.load(n)) for n in list_ships())
+              if s.cfg.path.exists() and not s.has_vere(vere)]
+    if behind:
+        info("To move a ship to it:")
+        for s in behind:
+            info(f"  gw update {s.name}")
     return 0
+
+
+def _move_to(ship: Ship, vere: Path, tag: str) -> None:
+    """Put a ship on the installed vere.  One that was stopped stays stopped."""
+    if ship.has_vere(vere):
+        good(f"{ship.name} is on {tag}")
+        return
+    was_running = ship.running()
+    if was_running:
+        step(f"Stopping {ship.name}")
+        if not service.stop(ship):
+            raise GwError(f"{ship.name} did not stop; it keeps the vere it has")
+    try:
+        ship.dock(vere)
+    except GwError:
+        if was_running:
+            service.start(ship)         # on the vere it has
+        raise
+    if was_running:
+        _start_pier(ship, wait=False)
+    good(f"{ship.name} is on {tag}; its desks follow the sponsor by OTA")
 
 
 # ------------------------------------------------------------ invite, mine --

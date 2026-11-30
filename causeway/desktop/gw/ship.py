@@ -116,6 +116,13 @@ class Ship:
         if ours or not self._vere_runs():
             self.dock()
 
+    def has_vere(self, vere: Path) -> bool:
+        """Whether the next start of the ship runs this vere."""
+        try:
+            return self.marker("docked").exists() and filecmp.cmp(vere, self.vere, shallow=False)
+        except OSError:
+            return False
+
     def _vere_runs(self) -> bool:
         try:
             return subprocess.run([str(self.vere), "--version"], capture_output=True, timeout=60).returncode == 0

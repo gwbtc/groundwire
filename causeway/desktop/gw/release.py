@@ -18,7 +18,6 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
 
 from . import net
 from .cli import info, warn
@@ -188,11 +187,10 @@ def installed(plat: str) -> str:
 
 
 def install(tag: str = "latest", expect_sha: str = "", from_file: str = "", redownload: bool = False,
-            prerelease: bool = False, before_switch: Callable[[], None] | None = None) -> str:
+            prerelease: bool = False) -> str:
     """Fetch (or take a file), verify, unpack, switch.  Returns the tag.
     ``prerelease`` only matters for ``latest``: take the newest build whether
-    or not it has been promoted.  *before_switch* runs once the new release
-    is known to be good, before any file in bin/ changes."""
+    or not it has been promoted."""
     plat = platform_tag()
     GW_DIR.mkdir(parents=True, exist_ok=True)
     # under GW_DIR, so that moving the files into bin/ is a rename
@@ -215,8 +213,6 @@ def install(tag: str = "latest", expect_sha: str = "", from_file: str = "", redo
         src = Path(tmp) / "release"
         src.mkdir()
         unpack(tarball, src)
-        if before_switch:
-            before_switch()
         switch(src, tag, plat, sha)
     return tag
 
