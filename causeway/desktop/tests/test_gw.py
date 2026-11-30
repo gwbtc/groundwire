@@ -551,6 +551,31 @@ def test_restart_stops_and_starts_the_same_ship(managed, capsys):
     assert "no ship is running" in capsys.readouterr().err
 
 
+def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
+    from gw import commands
+    for attr, v in (("running", True), ("has_desk", False), ("peer_count", 9), ("domain", "")):
+        monkeypatch.setattr(Ship, attr, lambda self, *a, v=v: v)
+    monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
+    monkeypatch.setattr(commands, "_setup_log", lambda ship: lambda msg: None)
+    monkeypatch.setattr(commands.release, "ensure_on_path", lambda: True)
+    ship = Ship(layout.ShipConfig(name=COMET))
+    commands._after_start(ship, proof=None, first_boot=False, wait=False, vps=False)
+    assert capsys.readouterr().out.splitlines() == [f"· Setting up ~{COMET}", f"✓ ~{COMET} is set up"]
+    commands._after_start(ship, proof=None, first_boot=True, wait=False, vps=False)
+    out = capsys.readouterr().out
+    assert out.startswith("\nSetting up your comet\n✓ Your comet is set up\n") and "What you can do" in out
+
+
+def test_restart_is_a_line_a_step(managed, monkeypatch, capsys):
+    from gw import commands
+    monkeypatch.setattr(Ship, "domain", lambda self, t: "")
+    monkeypatch.setattr(commands, "_free_http_port", lambda port: port)
+    assert cli.main(["restart"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"· Stopping ~{COMET}", "✓ stopped; the pier is untouched", f"· Starting ~{COMET}",
+        f"✓ ~{COMET} is up at http://localhost:8080"]
+
+
 def test_a_ship_that_never_booted_cannot_be_stopped(managed):
     up, did = managed
     new = "marzod-marzod-marzod-marzod"
@@ -590,7 +615,7 @@ def test_code_goes_to_the_clipboard_or_the_screen(managed, monkeypatch, tmp_path
         (tools / name).chmod(0o755)
     assert cli.main(["code"]) == 0
     out = capsys.readouterr().out
-    assert f"copied the login code for {COMET}" in out and "lidlut" not in out
+    assert f"copied the login code for ~{COMET}" in out and "lidlut" not in out
     assert (tmp_path / "clip").read_text() == "lidlut-tabwed-pillex-ridrup"
     assert cli.main(["--json", "code"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ship": "~" + COMET, "code": "lidlut-tabwed-pillex-ridrup"}

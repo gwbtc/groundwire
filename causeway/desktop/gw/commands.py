@@ -43,7 +43,7 @@ def _running_ship(who: str | None) -> Ship:
 def _up_ship(who: str | None) -> Ship:
     ship = _running_ship(who)
     if not ship.running():
-        raise GwError(f"{ship.name} is not running; start it first:  gw start {ship.name}")
+        raise GwError(f"{ship.cfg.patp} is not running; start it first:  gw start {ship.name}")
     return ship
 
 
@@ -192,7 +192,7 @@ def cmd_start(args) -> int:
 def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = False) -> int:
     """Start a ship that has a pier, and do what every start does."""
     cfg = ship.cfg
-    step(f"Starting {cfg.name}")
+    info(f"Starting {cfg.patp}")
     if ship.running():
         info(f"already running (pid {ship.king_pid() or ship.serf_pid()})")
     else:
@@ -206,7 +206,7 @@ def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = Fals
     cfg.save()
     with LogWindow(ship.log):
         _wait_and_check(ship, quiet=True)
-    good(f"{cfg.name} is up")
+    good(f"{cfg.patp} is up at {_ship_url(ship)}")
     return _after_start(ship, proof=None, first_boot=False, wait=wait, vps=vps)
 
 
@@ -263,7 +263,10 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
     # the setup steps write to a log, not the terminal: none of them is
     # anything the user has to act on now
     # the ship's own log scrolls by meanwhile, so a long step shows its work
-    step("Setting up your comet")
+    # a first boot ends an onboarding and looks like it; any other start is
+    # one line a step
+    heading, who = (step, "your comet") if first_boot else (info, ship.cfg.patp)
+    heading(f"Setting up {who}")
     log = _setup_log(ship)
     ctx = populate.Context(ship=ship, proof=proof, first_boot=first_boot)
     with LogWindow(ship.log):
@@ -284,9 +287,9 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
                     log(f"peer seeding: {e}")
         populate.run(ctx, only={"nostr-relay", "gw-group", "wallet-sweep", "armillary", "chorus-mcp"},
                      log=log)
-    good("Your comet is set up")
+    good(f"{who[0].upper()}{who[1:]} is set up")
     if vps:
-        step("Getting your comet a url")
+        heading(f"Getting {who} a url")
         try:
             good(f"https://{domain.ensure_domain(ship)}  (the certificate follows within minutes)")
         except GwError as e:
@@ -294,11 +297,12 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
     rc = 0
     if wait:
         try:
-            rc = watch_sync(ship)
+            rc = watch_sync(ship, heading)
         except KeyboardInterrupt:
             # the ship keeps running
             print()
-    _summary(ship)
+    if first_boot:
+        _summary(ship)
     return rc
 
 
@@ -393,12 +397,12 @@ def cmd_restart(args) -> int:
 def _booted_ship(who: str | None) -> Ship:
     ship = _running_ship(who)
     if not ship.exists:
-        raise GwError(f"{ship.name} has not been booted; gw start {ship.name} boots it")
+        raise GwError(f"{ship.cfg.patp} has not been booted; gw start {ship.name} boots it")
     return ship
 
 
 def _stop(ship: Ship) -> None:
-    step(f"Stopping {ship.name}")
+    info(f"Stopping {ship.cfg.patp}")
     if not ship.running():
         service.stop(ship)          # or the service manager may start it again
         info("not running")
@@ -419,7 +423,7 @@ def cmd_status(args) -> int:
     if args.json:
         print(json.dumps(d, indent=2))
         return 0
-    step(f"Status of {cfg.name}")
+    info(f"Status of {cfg.patp}")
     kv("Release", d["release"] or "?")
     kv("Pier", ship.pier)
     kv("Log", d["log"])
@@ -445,10 +449,10 @@ def cmd_status(args) -> int:
     return 0
 
 
-def watch_sync(ship: Ship) -> int:
+def watch_sync(ship: Ship, heading=info) -> int:
     """Print a line a minute until the light client has block headers and
     filter headers at the tip."""
-    step("Syncing with Bitcoin")
+    heading("Syncing with Bitcoin")
     tip = _chain_tip()
     start = seeded = time.time()
     prev = prev_t = 0
@@ -499,7 +503,7 @@ def cmd_code(args) -> int:
     if args.json:
         print(json.dumps({"ship": ship.cfg.patp, "code": code}))
     elif _copy(code):
-        good(f"copied the login code for {ship.name}")
+        good(f"copied the login code for {ship.cfg.patp}")
     else:
         print(code)
     return 0
@@ -588,7 +592,6 @@ def _show(n) -> str:
 
 def cmd_url(args) -> int:
     ship = _up_ship(args.comet)
-    step(f"A url for {ship.name}")
     good(f"https://{domain.ensure_domain(ship)}")
     return 0
 
@@ -600,9 +603,9 @@ def cmd_update(args) -> int:
     # a bad name should fail before the download
     ship = Ship(ShipConfig.load(find_ship(args.comet))) if args.comet else None
     if ship and not ship.exists:
-        raise GwError(f"{ship.name} has not been booted; it will boot on the release installed then")
+        raise GwError(f"{ship.cfg.patp} has not been booted; it will boot on the release installed then")
     if REEXEC not in os.environ:
-        step("Fetching the release")
+        info("Fetching the release")
         before = release.installed(platform_tag())
         tag = release.install(args.tag, "", args.from_file, prerelease=args.prerelease)
         if tag == before and not args.from_file:
@@ -629,13 +632,13 @@ def cmd_update(args) -> int:
 def _move_to(ship: Ship, vere: Path, tag: str) -> None:
     """Put a ship on the installed vere.  One that was stopped stays stopped."""
     if ship.has_vere(vere):
-        good(f"{ship.name} is on {tag}")
+        good(f"{ship.cfg.patp} is on {tag}")
         return
     was_running = ship.running()
     if was_running:
-        step(f"Stopping {ship.name}")
+        info(f"Stopping {ship.cfg.patp}")
         if not service.stop(ship):
-            raise GwError(f"{ship.name} did not stop; it keeps the vere it has")
+            raise GwError(f"{ship.cfg.patp} did not stop; it keeps the vere it has")
     try:
         ship.dock(vere)
     except GwError:
@@ -644,7 +647,7 @@ def _move_to(ship: Ship, vere: Path, tag: str) -> None:
         raise
     if was_running:
         _start_pier(ship, wait=False)
-    good(f"{ship.name} is on {tag}; its desks follow the sponsor by OTA")
+    good(f"{ship.cfg.patp} is on {tag}; its desks follow the sponsor by OTA")
 
 
 # ------------------------------------------------------------------ invite --
