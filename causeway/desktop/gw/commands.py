@@ -376,33 +376,34 @@ def _ship_url(ship: Ship) -> str:
 # --------------------------------------------------------------------- stop --
 
 def cmd_stop(args) -> int:
-    ship = _running_ship(args.comet)
-    args.comet = ship.name          # gw restart starts this one again
-    step(f"Stopping {ship.name}")
-    if not ship.running():
-        service.stop(ship)
-        info("not running")
-        return 0
-    if service.stop(ship):
-        good("stopped; the pier is untouched")
-        return 0
-    raise GwError(f"vere (pid {ship.king_pid()}) is still running and holds the pier; "
-                  "do not start another comet on it")
+    _stop(_booted_ship(args.comet))
+    return 0
 
 
 def cmd_restart(args) -> int:
-    cmd_stop(args)
-    args.feed_file = ""
-    args.proof = ""
-    args.port = 0
-    args.ames_port = 0
-    args.loom = 0
-    args.gateway = ""
-    args.pill = ""
-    args.vps = False
-    args.no_wait = True
-    args.detached = False
-    return cmd_start(args)
+    ship = _booted_ship(args.comet)
+    _need_release()
+    _stop(ship)
+    return _start_pier(ship, wait=False)
+
+
+def _booted_ship(who: str | None) -> Ship:
+    ship = _running_ship(who)
+    if not ship.exists:
+        raise GwError(f"{ship.name} has not been booted; gw start {ship.name} boots it")
+    return ship
+
+
+def _stop(ship: Ship) -> None:
+    step(f"Stopping {ship.name}")
+    if not ship.running():
+        service.stop(ship)          # or the service manager may start it again
+        info("not running")
+    elif service.stop(ship):
+        good("stopped; the pier is untouched")
+    else:
+        raise GwError(f"vere (pid {ship.king_pid()}) is still running and holds the pier; "
+                      "do not start another comet on it")
 
 
 # ------------------------------------------------------------------- status --

@@ -502,6 +502,49 @@ def test_a_ship_that_cannot_be_moved_keeps_running_as_it_was(updating, monkeypat
         cli.main(["update", "nobody"])
 
 
+@pytest.fixture
+def managed(root, monkeypatch):
+    """A service manager that only keeps a list; COMET is running."""
+    from gw import commands
+    up, did = {COMET}, []
+    monkeypatch.setattr(commands, "_need_release", lambda: None)
+    monkeypatch.setattr(commands, "_wait_and_check", lambda ship, quiet: None)
+    monkeypatch.setattr(commands, "_after_start", lambda ship, **k: 0)
+    monkeypatch.setattr(Ship, "running", lambda self: self.name in up)
+    monkeypatch.setattr(Ship, "ensure_docked", lambda self: None)
+    monkeypatch.setattr(service, "stop", lambda ship: did.append(("stop", ship.name)) or not up.discard(ship.name))
+    monkeypatch.setattr(service, "start", lambda ship: did.append(("start", ship.name)) or up.add(ship.name))
+    return up, did
+
+
+def test_restart_stops_and_starts_the_same_ship(managed, capsys):
+    up, did = managed
+    # OTHER is stopped already, so after the stop there are two to start
+    assert cli.main(["restart"]) == 0
+    assert did == [("stop", COMET), ("start", COMET)] and up == {COMET}
+    up.add(OTHER)
+    for cmd in ("stop", "restart"):
+        with pytest.raises(SystemExit):
+            cli.main([cmd])
+        err = capsys.readouterr().err.splitlines()
+        assert [ln for ln in err if ln][1:] == sorted([COMET, OTHER])
+    assert cli.main(["stop", "~" + OTHER]) == 0 and cli.main(["stop"]) == 0 and up == set()
+    with pytest.raises(SystemExit):
+        cli.main(["stop"])
+    assert "no ship is running" in capsys.readouterr().err
+
+
+def test_a_ship_that_never_booted_cannot_be_stopped(managed):
+    up, did = managed
+    new = "marzod-marzod-marzod-marzod"
+    layout.mint_dir().mkdir()
+    layout.boot_feed(new).write_text("0w0")
+    for cmd in ("stop", "restart"):
+        with pytest.raises(SystemExit):
+            cli.main([cmd, new])
+    assert did == []
+
+
 # ---------------------------------------------------------------- populate --
 
 def test_populate_steps_are_named_and_ordered():
