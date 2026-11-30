@@ -8,10 +8,9 @@ import os
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-from . import domain, peers, populate, release, service
+from . import domain, net, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
 from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, find_ship, list_ships, mint_dir, minted_ships,
@@ -454,7 +453,7 @@ def watch_sync(ship: Ship) -> int:
 
 def _chain_tip() -> int | None:
     try:
-        with urllib.request.urlopen("https://mempool.space/api/blocks/tip/height", timeout=6) as r:
+        with net.urlopen("https://mempool.space/api/blocks/tip/height", timeout=6) as r:
             return int(r.read().decode().strip())
     except Exception:
         return None

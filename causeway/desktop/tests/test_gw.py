@@ -627,3 +627,47 @@ def test_resolve_latest_lists_the_release_repo_once(monkeypatch):
     assert release.resolve_latest() == "groundwire-alpha-2026.11.4_3"
     assert release.resolve_latest(prerelease=True) == "groundwire-alpha-2026.11.6"
     assert calls == ["https://api.github.com/repos/gwbtc/release/releases?per_page=100"] * 2
+
+
+# ----------------------------------------------------------------- network --
+
+def test_the_ca_bundle_is_the_first_that_exists(tmp_path, monkeypatch):
+    from gw import net
+    a, b = tmp_path / "a.pem", tmp_path / "b.pem"
+    b.touch()
+    monkeypatch.setattr(net, "BUNDLES", (str(a), str(b)))
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    assert net.ca_bundle() == str(b)
+    a.touch()
+    assert net.ca_bundle() == str(a)
+    own = tmp_path / "own.pem"
+    monkeypatch.setenv("SSL_CERT_FILE", str(own))
+    assert net.ca_bundle() == str(a)            # it names a file that is not there
+    own.touch()
+    assert net.ca_bundle() == str(own)
+    monkeypatch.delenv("SSL_CERT_FILE")
+    monkeypatch.setattr(net, "BUNDLES", ())
+    import certifi
+    assert net.ca_bundle() == certifi.where()
+
+
+def test_every_request_verifies_and_fails_in_one_line(monkeypatch):
+    import ssl
+    import urllib.error
+    from gw import net
+    seen = {}
+
+    def refuse(req, timeout, context):
+        seen["ctx"] = context
+        raise urllib.error.URLError(OSError(8, "nodename nor servname provided"))
+    monkeypatch.setattr(net.urllib.request, "urlopen", refuse)
+    with pytest.raises(layout.GwError) as e:
+        net.urlopen("https://api.github.com/x", timeout=1)
+    assert str(e.value) == "could not reach api.github.com: nodename nor servname provided"
+    assert seen["ctx"].verify_mode == ssl.CERT_REQUIRED and seen["ctx"].check_hostname
+
+
+def test_every_https_request_goes_through_net():
+    for p in (HERE / "gw").glob("*.py"):
+        if p.name not in ("net.py", "web.py"):      # web.py asks the ship on this machine
+            assert "urllib.request.urlopen" not in p.read_text(), p.name

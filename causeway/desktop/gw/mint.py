@@ -17,10 +17,9 @@ import os
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-from . import nyms
+from . import net, nyms
 from .cli import good, info, step, warn
 from .layout import (GwError, MEMPOOL_API, ShipConfig, ensure_layout, miner_bin, mint_dir, self_argv,
                      validate_patp)
@@ -164,7 +163,7 @@ def _tx_seen(txid: str) -> bool:
     if not txid:
         return False
     try:
-        with urllib.request.urlopen(f"{MEMPOOL_API}/tx/{txid}/status", timeout=10) as r:
+        with net.urlopen(f"{MEMPOOL_API}/tx/{txid}/status", timeout=10) as r:
             return r.status == 200
     except Exception:
         return False

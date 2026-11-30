@@ -10,8 +10,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import urllib.request
 
+from . import net
 from . import noun as N
 from .cli import info, warn
 from .ship import Ship
@@ -19,7 +19,7 @@ from .ship import Ship
 
 def public_ip() -> str:
     try:
-        with urllib.request.urlopen("https://api.ipify.org", timeout=10) as r:
+        with net.urlopen("https://api.ipify.org", timeout=10) as r:
             ip = r.read().decode().strip()
     except Exception:
         return ""

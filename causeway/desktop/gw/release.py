@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from . import net
 from .cli import info, warn
 from .layout import GW_DIR, RELEASE_REPO, GwError, platform_tag, release_info, write_release_info
 
@@ -30,7 +31,7 @@ WANT = ("gw-vere", "comet_miner", "gw")
 
 def _get(url: str, timeout: float = 30) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "gw", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with net.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
@@ -69,8 +70,10 @@ def resolve_latest(repo: str = RELEASE_REPO, prerelease: bool = False) -> str:
     """The tag ``latest`` means today; see ``pick_latest`` for the rule."""
     try:
         rels = json.loads(_get(f"https://api.github.com/repos/{repo}/releases?per_page=100"))
+    except GwError:
+        raise
     except Exception as e:
-        raise GwError(f"could not list releases of {repo}: {e}") from e
+        raise GwError(f"could not list releases of {repo}: {net.why(e)}") from e
     try:
         return pick_latest(rels, prerelease)
     except GwError as e:
@@ -84,13 +87,15 @@ def fetch(tag: str, plat: str, dest: Path, repo: str = RELEASE_REPO) -> Path:
     info(f"Downloading {tag}")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "gw"})
-        with urllib.request.urlopen(req, timeout=60) as r, open(out, "wb") as fh:
+        with net.urlopen(req, timeout=60) as r, open(out, "wb") as fh:
             shutil.copyfileobj(r, fh, 1 << 20)
     except urllib.error.HTTPError as e:
         raise GwError(f"download failed ({e.code}). If {tag} has no {asset}, pick one that does: "
                       f"https://github.com/{repo}/releases") from e
+    except GwError:
+        raise
     except Exception as e:
-        raise GwError(f"download failed: {e}") from e
+        raise GwError(f"download failed: {net.why(e)}") from e
     return out
 
 
