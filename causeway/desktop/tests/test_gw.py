@@ -552,7 +552,7 @@ def test_chorus_mcp_waits_on_gall_then_imports(tmp_path, monkeypatch):
     ["ctl", "poke", "hood", "helm-hi", "!>(~)"], ["name"], ["peers", "--count", "5"],
     ["populate", "--only", "hi"], ["update", "--version", "groundwire-alpha-2026.11.5"],
     ["install", "--prerelease"], ["update", "--prerelease"], ["mint", "--prerelease"],
-    ["invite", "create"], ["invite", "show", "01ab"], ["mine", "--prefix", "los"], ["ships"], ["version"],
+    ["invite", "create"], ["invite", "show", "01ab"], ["ships"], ["version"],
 ])
 def test_every_subcommand_parses(argv):
     args = cli.build_parser().parse_args(argv)
@@ -604,6 +604,12 @@ def test_a_bad_command_line_is_one_line(argv, says, capsys):
 def test_json_goes_before_or_after_the_command():
     parse = cli.build_parser().parse_args
     assert parse(["--json", "status"]).json and parse(["status", "--json"]).json and not parse(["status"]).json
+
+
+@pytest.mark.parametrize("cmd", ["mine"])
+def test_a_removed_command_does_not_parse(cmd):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args([cmd])
 
 
 def test_causeway_passthrough_is_not_parsed(monkeypatch):

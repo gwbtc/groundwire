@@ -640,7 +640,7 @@ def _move_to(ship: Ship, vere: Path, tag: str) -> None:
     good(f"{ship.name} is on {tag}; its desks follow the sponsor by OTA")
 
 
-# ------------------------------------------------------------ invite, mine --
+# ------------------------------------------------------------------ invite --
 
 def cmd_invite(args) -> int:
     _need_release()
@@ -649,22 +649,6 @@ def cmd_invite(args) -> int:
     else:
         cmd = ["invite", "show", args.code]
     return cmd_causeway("causeway", cmd)
-
-
-def cmd_mine(args) -> int:
-    info("A comet's name commits to the coin that funds it, so names are mined inside the mint,")
-    info("after the funding is chosen.  Ask for them there:")
-    info("")
-    info("  gw mint --candidates 10          mine ten names, pick one (the time of one mint)")
-    info("  gw mint --prefix abc             first syllable (about 256 tries; minutes)")
-    info("  gw mint --prefix abcdef          both leading syllables (65,536 tries on average)")
-    if args.prefix:
-        p = args.prefix.lower()
-        if len(p) not in (3, 6) or not p.isalpha():
-            raise GwError("a prefix is 3 or 6 lowercase letters")
-        info("")
-        info(f"  gw mint --prefix {p}")
-    return 0
 
 
 # ----------------------------------------------------------------- causeway --

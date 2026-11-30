@@ -236,10 +236,11 @@ def build_parser() -> Parser:
     s.add_argument("--sponsor", default="", metavar="<id>", help="the sponsor to commit to")
     s.add_argument("--fief", default="", metavar="<ip:port>", help="commit a static endpoint (pins the udp port)")
     s.add_argument("--prefix", default="", metavar="<letters>",
-                   help="vanity: a 3- or 6-letter name prefix (3 is minutes, 6 is a very long time)")
+                   help="vanity: start the name with these 3 or 6 letters; 3 take about 256 tries (minutes), "
+                        "6 take 65,536")
     s.add_argument("--candidates", type=int, default=1, metavar="<n>",
-                   help="mine n names and pick one (headless: the first, or --pick)")
-    s.add_argument("--pick", type=int, default=0, metavar="<i>", help="with --candidates, take the i-th name")
+                   help="vanity: mine n names and pick one; each takes as long as an ordinary mint")
+    s.add_argument("--pick", type=int, default=0, metavar="<i>", help="with --candidates, take the i-th name without asking")
     s.add_argument("--headless", action="store_true", help="prompts instead of the full-screen interface")
     s.add_argument("--assume-saved", action="store_true", help="skip the seed phrase read-back (scripted runs)")
     s.add_argument("--phrase-file", default="", metavar="<path>",
@@ -292,9 +293,6 @@ def build_parser() -> Parser:
     i.add_argument("--no-wait", action="store_true", help="do not wait for the sats")
     i = isub.add_parser("show", text="what an invite code holds")
     i.add_argument("code", metavar="<code>")
-
-    s = command("mine", "vanity mining: what it costs and how to ask for it")
-    s.add_argument("--prefix", default="", metavar="<letters>", help="the prefix you want")
 
     s = command("update", "update groundwire", ship=True,
                 detail="name a ship to move it to the new release too, restarting it if it is running; "
