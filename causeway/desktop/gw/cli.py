@@ -225,24 +225,13 @@ def build_parser() -> Parser:
         s.add_argument("--version", dest="tag", default=default, metavar="<tag>", help=what)
         s.add_argument("--prerelease", action="store_true", help="take the newest build, promoted or not")
 
-    def boot_flags(s: Parser) -> None:
-        s.add_argument("--port", type=int, default=0, metavar="<n>",
-                       help="http port (default: 8080, or the next free one)")
-        s.add_argument("--ames-port", type=int, default=0, metavar="<n>", help="udp port (default: vere picks)")
-        s.add_argument("--loom", type=int, default=0, metavar="<n>", help="size of the loom, as a power of two")
-        s.add_argument("--gateway", default="", metavar="<url>", help="first boot: the gateway to boot through")
-        s.add_argument("--pill", default="", metavar="<path>",
-                       help="first boot: the pill to boot (default: the release's)")
-        s.add_argument("--vps", action="store_true", help="public server: get a groundwire.me url and certificate")
-        s.add_argument("--no-wait", action="store_true", help="do not watch the sync")
-
     s = command("install", "fetch and verify a release; put gw on the path")
     release_flags(s, "latest", "release to install (default: the newest promoted one)")
     s.add_argument("--sha256", default="", metavar="<digest>", help="require the tarball to have this digest")
     s.add_argument("--from-file", default="", metavar="<path>", help="install this tarball, download nothing")
     s.add_argument("--redownload", action="store_true", help="install the release again even if it is installed")
 
-    s = command("mint", "mint a groundwire id")
+    s = command("mint", "mint a groundwire id", detail="gw start boots it")
     s.add_argument("--invite", default="", metavar="<code>", help="spend a prepaid invite")
     s.add_argument("--sponsor", default="", metavar="<id>", help="the sponsor to commit to")
     s.add_argument("--fief", default="", metavar="<ip:port>", help="commit a static endpoint (pins the udp port)")
@@ -258,14 +247,20 @@ def build_parser() -> Parser:
     s.add_argument("--resume", action="store_true", help="a mint died after funding: re-enter its phrase")
     s.add_argument("--skip-attestation", action="store_true",
                    help="for testing: no funding and no spawn transaction")
-    boot_flags(s)
     release_flags(s, "", "release to install first (default: what is installed)")
 
     s = command("start", "start a ship", ship=True, detail="boots an id you have minted, the first time")
     s.add_argument("--feed-file", default="", metavar="<path>",
                    help="first boot: the feed to boot (default: the mint's)")
     s.add_argument("--proof", default="", metavar="<path>", help="first boot: the spawn proof (default: the mint's)")
-    boot_flags(s)
+    s.add_argument("--port", type=int, default=0, metavar="<n>",
+                   help="http port (default: 8080, or the next free one)")
+    s.add_argument("--ames-port", type=int, default=0, metavar="<n>", help="udp port (default: vere picks)")
+    s.add_argument("--loom", type=int, default=0, metavar="<n>", help="size of the loom, as a power of two")
+    s.add_argument("--gateway", default="", metavar="<url>", help="first boot: the gateway to boot through")
+    s.add_argument("--pill", default="", metavar="<path>", help="first boot: the pill to boot (default: the release's)")
+    s.add_argument("--vps", action="store_true", help="public server: get a groundwire.me url and certificate")
+    s.add_argument("--no-wait", action="store_true", help="do not watch the sync")
     s.add_argument("--detached", action="store_true",
                    help="a plain background process that does not restart by itself")
 

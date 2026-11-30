@@ -6,7 +6,7 @@
 # the old curl line and the website's installer keep working: it translates
 # the old flags into gw subcommands and execs gw.
 #
-#   boot.sh --mint [--invite CODE] [--vps] [--version TAG]   -> gw mint ...
+#   boot.sh --mint [--invite CODE] [--vps] [--version TAG]   -> gw mint ..., then gw start ...
 #   boot.sh --comet ~x [--feed-file F]                        -> gw start ~x [--feed-file F]
 #   boot.sh --status / --code / --stop --comet ~x             -> gw status / gw code / gw stop ~x
 #
@@ -25,22 +25,22 @@ if [ -z "$GW" ]; then
   exit 1
 fi
 
-mode=""; comet=""; args=()
+mode=""; comet=""; mint=(); start=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --mint|--remint)       mode="mint"; shift ;;
-    --skip-attestation)    mode="mint"; args+=(--skip-attestation); shift ;;
-    --invite)              mode="mint"; args+=(--invite "$2"); shift 2 ;;
-    --sponsor|--fief|--port|--ames-port|--gateway|--loom|--proof)
-                           args+=("$1" "$2"); shift 2 ;;
-    --version)             args+=(--version "$2"); shift 2 ;;
-    --feed-file)           args+=(--feed-file "$2"); shift 2 ;;
-    --feed)                f="$(mktemp)"; chmod 600 "$f"; printf '%s\n' "$2" > "$f"; args+=(--feed-file "$f"); shift 2 ;;
+    --skip-attestation)    mode="mint"; mint+=(--skip-attestation); shift ;;
+    --invite)              mode="mint"; mint+=(--invite "$2"); shift 2 ;;
+    --sponsor|--fief|--version)
+                           mint+=("$1" "$2"); shift 2 ;;
+    --port|--ames-port|--gateway|--loom|--proof|--feed-file)
+                           start+=("$1" "$2"); shift 2 ;;
+    --feed)                f="$(mktemp)"; chmod 600 "$f"; printf '%s\n' "$2" > "$f"; start+=(--feed-file "$f"); shift 2 ;;
     --comet)               comet="$2"; shift 2 ;;
-    --vps)                 args+=(--vps); shift ;;
-    --headless)            args+=(--headless); shift ;;
-    --resume)              args+=(--resume); shift ;;
-    --no-wait|--detach)    args+=(--no-wait); shift ;;
+    --vps)                 start+=(--vps); shift ;;
+    --headless)            mint+=(--headless); shift ;;
+    --resume)              mint+=(--resume); shift ;;
+    --no-wait|--detach)    start+=(--no-wait); shift ;;
     --status)              mode="status"; shift ;;
     --code)                mode="code"; shift ;;
     --stop)                mode="stop"; shift ;;
@@ -51,12 +51,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# bash 3.2, which macOS ships, calls an empty array unset: hence ${a[@]+...}
 echo "boot.sh is retired: running gw instead" >&2
 case "$mode" in
-  mint)   exec "$GW" mint "${args[@]}" ;;
+  mint)   GW_MINTED="$(mktemp)"; export GW_MINTED
+          "$GW" mint ${mint[@]+"${mint[@]}"}
+          comet="$(cat "$GW_MINTED")"; rm -f "$GW_MINTED"; unset GW_MINTED
+          # a gw from before the split has booted it already
+          if [ -z "$comet" ]; then exit 0; fi
+          exec "$GW" start "$comet" ${start[@]+"${start[@]}"} ;;
   status) exec "$GW" status ${comet:+"$comet"} ;;
   code)   exec "$GW" code ${comet:+"$comet"} ;;
   stop)   exec "$GW" stop ${comet:+"$comet"} ;;
-  *)      if [ -n "$comet" ]; then exec "$GW" start "$comet" "${args[@]}"; fi
-          exec "$GW" start "${args[@]}" ;;
+  *)      exec "$GW" start ${comet:+"$comet"} ${start[@]+"${start[@]}"} ;;
 esac

@@ -36,3 +36,14 @@ def to_patp(entry: str) -> str:
 
 def atom_to_patp(atom: int) -> str:
     return _causeway().int_to_patp(atom)
+
+
+def snapshot(sponsor: str, fief: str) -> dict:
+    """What a spawn proof says it committed, for a comet that commits nothing."""
+    cw = _causeway()
+    out: dict = {}
+    if sponsor:
+        out["sponsor"] = cw.patp_to_int(to_patp(sponsor))
+    if fief:
+        out["fief"] = cw.parse_fief_arg(fief)
+    return out

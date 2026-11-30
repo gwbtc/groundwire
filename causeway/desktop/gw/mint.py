@@ -1,19 +1,19 @@
-"""From nothing to a running, verifiable confidential comet.
+"""From nothing to a verifiable confidential comet, ready to boot.
 
 The order is forced by the protocol: install the release (Causeway needs
 comet_miner from it); spawn (pick a funding UTXO, THEN mine, because the @p
 commits that outpoint); wait for the confirmation; finalize (bake the
-custody log into the feed: the first bootable feed); boot THAT feed.
+custody log into the feed: the first bootable feed).
 
-Files for a comet that has no pier yet are in var/mint, named for the comet;
-the first boot moves them into the pier.  The ship comes up, gets its
-setup pokes, its peers and (on a public server) its name, and stays up.
+The mint's files are in var/mint, named for the comet.  `gw start` boots the
+feed, and the first boot moves the files into the pier.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -21,8 +21,7 @@ from pathlib import Path
 
 from . import net, nyms
 from .cli import good, info, step, warn
-from .layout import (GwError, MEMPOOL_API, ShipConfig, ensure_layout, miner_bin, mint_dir, self_argv,
-                     validate_patp)
+from .layout import GwError, MEMPOOL_API, boot_feed, ensure_layout, miner_bin, mint_dir, self_argv, validate_patp
 
 
 def _tty() -> bool:
@@ -37,15 +36,22 @@ def mint(args) -> int:
     raw = md / "spawn.feed"
 
     if args.skip_attestation:
-        name, feed = _mine_unattested(raw)
-        proof = {}
-        os.replace(raw, md / f"{name}-spawn.feed")
+        # nothing goes on chain; this tells the first boot what was asked for
+        try:
+            snapshot = nyms.snapshot(args.sponsor, args.fief)
+        except Exception as e:                       # noqa: BLE001
+            raise GwError(f"bad --sponsor or --fief: {e}") from e
+        name = _mine_unattested(raw)
+        shutil.copy(raw, md / f"{name}-spawn.feed")
+        if snapshot:
+            (md / f"{name}-spawn.proof.json").write_text(json.dumps({"patp": "~" + name, "snapshot": snapshot}))
+        os.replace(raw, boot_feed(name))
     else:
         proof_path = _spawn(args, md, raw)
         proof = json.loads(Path(proof_path).read_text())
         name = validate_patp(proof.get("patp", ""))
         # each comet keeps its own feed: the next mint must not write over it
-        spawn_feed, baked = md / f"{name}-spawn.feed", md / f"{name}-boot.feed"
+        spawn_feed, baked = md / f"{name}-spawn.feed", boot_feed(name)
         os.replace(raw, spawn_feed)
         good("Minted your comet")
         step("Waiting for Bitcoin to confirm your comet")
@@ -56,35 +62,28 @@ def mint(args) -> int:
             raise GwError("causeway finalize failed. Your comet is minted and on chain; nothing is lost. "
                           f"Re-run:\n      gw causeway finalize {proof_path} --feed-file {spawn_feed} "
                           f"--out-feed {baked}\n"
-                          f"    then  gw start {name} --feed-file {baked} --proof {proof_path}")
+                          f"    then  gw start {name}")
         good("Confirmed")
-        feed = baked.read_text().strip()
-        # finalize recorded the confirmation in the proof
-        proof = json.loads(Path(proof_path).read_text())
 
-    cfg = ShipConfig(name=name)
-    if args.sponsor:
-        cfg.sponsor = nyms.to_patp(args.sponsor)
-        cfg.sponsor_verified = False
-    cfg.read_proof(proof)
-    if args.port:
-        cfg.http_port = args.port
-    if args.ames_port:
-        cfg.ames_port = args.ames_port
-    elif args.fief:
-        cfg.ames_port = int(args.fief.rsplit(":", 1)[1])
-    if args.loom:
-        cfg.loom = args.loom
+    # the installer and boot.sh start what was minted, and other ships may
+    # be stopped: tell them which
+    if os.environ.get("GW_MINTED"):
+        Path(os.environ["GW_MINTED"]).write_text(name + "\n")
+    info("To boot it:")
+    info(f"  gw start {name}")
+    return 0
 
-    from .commands import first_boot
-    return first_boot(cfg, feed, proof, wait=not args.no_wait, pill=args.pill, gateway=args.gateway,
-                      vps=args.vps)
+
+def _wants_tui(args) -> bool:
+    """The interface cannot take the vanity flags, so any of them means prompts."""
+    prompts = (args.headless or args.invite or args.resume or args.assume_saved or args.phrase_file
+               or args.prefix or args.candidates > 1 or args.pick)
+    return _tty() and not prompts
 
 
 def _spawn(args, md: Path, raw: Path) -> Path:
     """Run Causeway's spawn (TUI or prompts); return the proof path."""
-    ui = "cli" if (args.headless or args.invite or args.resume or args.assume_saved
-                   or args.phrase_file or not _tty()) else "tui"
+    ui = "tui" if _wants_tui(args) else "cli"
     if ui == "tui":
         step("Minting your comet")
         marker = md / ".mint-start"
@@ -106,14 +105,15 @@ def _spawn(args, md: Path, raw: Path) -> Path:
                 break
             proof = proof or cand
         if proof is None:
-            raise GwError("the interface exited without completing a spawn. Nothing was booted; "
-                          "run `gw mint` again, or `gw mint --headless` for the prompt flow.")
+            raise GwError("the interface exited without completing a spawn; run `gw mint` again, or "
+                          "`gw mint --headless` for the prompt flow.")
         if not _tx_seen(_proof_txid(proof) or ""):
+            name = proof.name.split("-spawn")[0].lstrip("~")
             raise GwError("the spawn transaction was built but the network has not seen it:\n"
-                          f"      {_proof_txid(proof)}\n    Nothing was spent and nothing was booted. If your "
+                          f"      {_proof_txid(proof)}\n    Nothing was spent. If your "
                           "wallet did broadcast it, wait a minute and finish by hand:\n"
                           f"      gw causeway finalize {proof} --feed-file {proof.with_suffix('.feed')} "
-                          f"--out-feed {raw.parent / (proof.name.split('-spawn')[0] + '-boot.feed')}")
+                          f"--out-feed {boot_feed(name)}\n    then  gw start {name}")
         feedf = proof.with_suffix(".feed")
         raw.write_bytes(feedf.read_bytes())
         os.chmod(raw, 0o600)
@@ -144,7 +144,7 @@ def _spawn(args, md: Path, raw: Path) -> Path:
     if r.returncode != 0:
         raise GwError("causeway spawn failed or was cancelled")
     if not raw.exists() or raw.stat().st_size == 0:
-        raise GwError(f"causeway spawn did not write a feed to {raw}. Nothing was booted; if the "
+        raise GwError(f"causeway spawn did not write a feed to {raw}; if the "
                       f"transaction broadcast, the proof is in {md} and `gw causeway finalize` finishes it.")
     proofs = sorted(md.glob("*-spawn.proof.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not proofs:
@@ -169,7 +169,7 @@ def _tx_seen(txid: str) -> bool:
         return False
 
 
-def _mine_unattested(out: Path) -> tuple[str, str]:
+def _mine_unattested(out: Path) -> str:
     """A comet against a zeroed satpoint: the right @p shape, nothing on
     chain, no custody log.  For testing only."""
     miner = miner_bin()
@@ -192,4 +192,4 @@ def _mine_unattested(out: Path) -> tuple[str, str]:
     with open(out, "w", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
         fh.write(feed + "\n")
     good("Minted")
-    return validate_patp(comet), feed
+    return validate_patp(comet)

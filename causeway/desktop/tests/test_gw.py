@@ -698,13 +698,116 @@ def test_boot_sh_is_a_shim_that_translates_to_gw():
     shim = HERE.parent / "public" / "boot.sh"
     src = shim.read_text()
     assert len(src.splitlines()) < 90
-    for old, new in (("--mint", 'exec "$GW" mint'), ("--status", 'exec "$GW" status'),
+    for old, new in (("--mint", '"$GW" mint'), ("--status", 'exec "$GW" status'),
                      ("--code", 'exec "$GW" code'), ("--stop", 'exec "$GW" stop'),
-                     ("--comet", 'exec "$GW" start "$comet"')):
+                     ("--comet", 'exec "$GW" start')):
         assert old in src and new in src
     assert "gwlib" not in src and "gwsup" not in src
     r = subprocess.run(["bash", "-n", str(shim)], capture_output=True)
     assert r.returncode == 0, r.stderr
+
+
+def _boot_sh(tmp_path, *argv, minted=COMET):
+    """What the shim runs, with a gw that writes its arguments down."""
+    gw, log = tmp_path / "bin" / "gw", tmp_path / "log"
+    gw.parent.mkdir(exist_ok=True)
+    gw.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$1" = mint ] && echo {minted} > "$GW_MINTED"\nexit 0\n')
+    gw.chmod(0o755)
+    log.write_text("")
+    shim = HERE.parent / "public" / "boot.sh"
+    for bash in {"/bin/bash", "bash"}:              # 3.2 on macos
+        log.write_text("")
+        subprocess.run([bash, str(shim), *argv], check=True, capture_output=True,
+                       env={**os.environ, "GROUNDWIRE_DIR": str(tmp_path)})
+        yield log.read_text().splitlines()
+
+
+def test_boot_sh_mint_splits_its_flags(tmp_path):
+    for ran in _boot_sh(tmp_path, "--mint", "--invite", "x", "--port", "9000", "--vps", "--fief", "1.2.3.4:5",
+                        "--no-wait"):
+        assert ran == ["mint --invite x --fief 1.2.3.4:5", f"start {COMET} --port 9000 --vps --no-wait"]
+    for ran in _boot_sh(tmp_path, "--mint"):
+        assert ran == ["mint", f"start {COMET}"]
+    for ran in _boot_sh(tmp_path, "--mint", minted=""):     # an older gw boots what it mints
+        assert ran == ["mint"]
+    for ran in _boot_sh(tmp_path, "--comet", "~" + COMET, "--feed-file", "f"):
+        assert ran == [f"start ~{COMET} --feed-file f"]
+    for ran in _boot_sh(tmp_path):
+        assert ran == ["start"]
+
+
+# -------------------------------------------------------------------- mint --
+
+@pytest.fixture
+def minting(root, fake_miner, monkeypatch):
+    from gw import commands, mint
+    miner, _ = fake_miner
+    monkeypatch.setattr(commands, "_need_release", lambda: None)
+    monkeypatch.setattr(commands, "_preflight", lambda new_pier: None)
+    monkeypatch.setattr(commands, "vere_bin", lambda: miner)
+    monkeypatch.setattr(commands, "pill_file", lambda: miner)
+    monkeypatch.setattr(mint, "miner_bin", lambda: miner)
+    monkeypatch.setattr(commands, "first_boot", lambda *a, **k: pytest.fail("booted"))
+    monkeypatch.setattr(Ship, "spawn_detached", lambda *a: pytest.fail("booted"))
+    return root
+
+
+def _minted():
+    (name,) = layout.minted_ships()
+    return name
+
+
+def test_a_test_mint_ends_with_a_feed_to_boot(minting, monkeypatch, capsys):
+    told = minting / "told"
+    monkeypatch.setenv("GW_MINTED", str(told))
+    assert cli.main(["mint", "--skip-attestation", "--fief", "1.2.3.4:34543", "--sponsor", "~" + COMET]) == 0
+    name = _minted()
+    assert layout.boot_feed(name).read_text().strip() == "0w3.feed"
+    assert stat.S_IMODE(layout.boot_feed(name).stat().st_mode) == 0o600
+    assert stat.S_IMODE((layout.mint_dir() / f"{name}-spawn.feed").stat().st_mode) == 0o600
+    assert f"gw start {name}" in capsys.readouterr().out and told.read_text().strip() == name
+    cfg = layout.ShipConfig.load(name)
+    cfg.read_proof(layout.spawn_proof(name))
+    assert (cfg.verified, cfg.sponsor, cfg.ames_port) == (False, "~" + COMET, 34543)
+    with pytest.raises(SystemExit):
+        cli.main(["mint", "--skip-attestation", "--fief", "nonsense"])
+
+
+def test_a_mint_ends_after_finalize(minting, monkeypatch, capsys):
+    from gw import mint
+    new = "marzod-marzod-marzod-marzod"
+    proof = layout.mint_dir() / f"{new}-spawn.proof.json"
+
+    def spawn(args, md, raw):
+        raw.write_text("0w1")
+        proof.write_text(json.dumps({"patp": "~" + new}))
+        return proof
+
+    def finalize(cmd, **k):
+        assert cmd[-5:] == [str(proof), "--feed-file", str(proof.with_name(f"{new}-spawn.feed")),
+                            "--out-feed", str(layout.boot_feed(new))]
+        layout.boot_feed(new).write_text("0w2")
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(mint, "_spawn", spawn)
+    monkeypatch.setattr(mint.subprocess, "run", finalize)
+    assert cli.main(["mint"]) == 0
+    assert _minted() == new and f"gw start {new}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv, tui", [([], True), (["--sponsor", "x"], True), (["--prefix", "los"], False),
+                                       (["--candidates", "3"], False), (["--pick", "2"], False),
+                                       (["--invite", "x"], False), (["--headless"], False)])
+def test_a_vanity_flag_skips_the_interface(argv, tui, monkeypatch):
+    from gw import mint
+    monkeypatch.setattr(mint, "_tty", lambda: True)
+    assert mint._wants_tui(cli.build_parser().parse_args(["mint", *argv])) == tui
+
+
+def test_boot_flags_are_not_mint_flags():
+    for flag in ("--port", "--ames-port", "--loom", "--gateway", "--pill"):
+        assert vars(cli.build_parser().parse_args(["start", flag, "1"]))
+        with pytest.raises(SystemExit):
+            cli.build_parser().parse_args(["mint", flag, "1"])
 
 
 # ---------------------------------------------------------------- releases --

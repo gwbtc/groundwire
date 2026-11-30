@@ -126,7 +126,7 @@ def cmd_mint(args) -> int:
             _become_installed_gw(sys.argv[1:])
     _need_release()
     _preflight(new_pier=True)
-    pill_file(args.pill)            # before a mint that could not boot
+    pill_file()                     # before a mint that could not boot
     from .mint import mint
     return mint(args)
 

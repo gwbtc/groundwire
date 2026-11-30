@@ -83,8 +83,8 @@ class FlowState:
     #  accept the attestations this comet's sponsor pushes, so it reaches
     #  peers without waiting for its own light client to sync.
     peer_discovery: bool = True
-    # A wrapper (boot.sh --mint) launched us and will finalize + boot after we
-    # exit; the DoneScreen offers quit-and-continue instead of back-to-landing.
+    # A wrapper (gw mint) launched us and will finalize after we exit; the
+    # DoneScreen offers quit-and-continue instead of back-to-landing.
     handoff: bool = False
     confirm_height: Optional[int] = None
     psbt_b64_unsigned: Optional[str] = None
@@ -958,7 +958,7 @@ class DoneScreen(BaseScreen):
                 Static(f"@p:    {comet}", classes="label"),
                 Static(confirmed.replace(",", "."), classes="label"),
                 Static(f"Records saved to {os.path.dirname(proof_path) or '.'}", classes="label"),
-                (Button(f"Boot {comet}", id="handoff-quit", variant="success")
+                (Button("Done", id="handoff-quit", variant="success")
                  if state.handoff else
                  Button("Copy the finalize command", id="copy-cmd")),
                 (Static("", classes="label") if state.handoff else
@@ -1014,9 +1014,9 @@ class DoneScreen(BaseScreen):
                 self.notify("sent via OSC 52 (terminal-dependent)")
             return
         if event.button.id == "handoff-quit":
-            # boot.sh --mint is waiting on our exit status; it finds the proof
-            # and the feed file on disk (both already written) and carries on
-            # with finalize + boot.  Nothing to pass -- the disk is the seam.
+            # gw mint is waiting on our exit status; it finds the proof and the
+            # feed file on disk (both already written) and carries on with
+            # finalize.  Nothing to pass -- the disk is the seam.
             self.app.exit(0)
             return
         if event.button.id == "home":
@@ -1283,8 +1283,8 @@ def env_prefill(state: "FlowState") -> "FlowState":
       CAUSEWAY_FIEF         pre-fill the fief field (IP:PORT)
       CAUSEWAY_OUTPUT_DIR   where proofs and feed files are written
       CAUSEWAY_HANDOFF=1    a wrapper is waiting: the spawn-complete screen
-                            offers "quit and continue" and the app exits so
-                            the wrapper can finalize and boot
+                            offers "Done" and the app exits so the wrapper
+                            can finalize
     """
     state.sponsor_input = os.environ.get("CAUSEWAY_SPONSOR", state.sponsor_input)
     #  Groundwire's sponsor as a VISIBLE, EDITABLE prefill -- the field
