@@ -229,6 +229,62 @@ def test_each_command_picks_from_the_ships_it_can_act_on(root, monkeypatch):
         commands._running_ship(None)
 
 
+@pytest.fixture
+def booting(root, monkeypatch):
+    """gw start, up to the boot itself; returns what it would boot."""
+    from gw import commands
+    boots = []
+    monkeypatch.setattr(commands, "_need_release", lambda: None)
+    monkeypatch.setattr(Ship, "running", lambda self: True)
+    monkeypatch.setattr(commands, "first_boot", lambda cfg, feed, proof, **k: boots.append((cfg, feed, proof, k)) or 0)
+    layout.mint_dir().mkdir()
+    return boots
+
+
+def test_start_boots_a_finished_mint(booting):
+    new = "marzod-marzod-marzod-marzod"
+    layout.boot_feed(new).write_text("0w123\n")
+    proof = {"block_height": 900000, "snapshot": {"sponsor": None, "fief": None}}
+    (layout.mint_dir() / f"{new}-spawn.proof.json").write_text(json.dumps(proof))
+    assert cli.main(["start"]) == cli.main(["start", "~" + new, "--port", "9000", "--no-wait", "--vps"]) == 0
+    for cfg, feed, got, _ in booting:
+        assert (cfg.name, feed, got, cfg.verified, cfg.sponsor) == (new, "0w123", proof, True, "")
+    assert booting[1][0].http_port == 9000 and booting[1][3]["vps"] and not booting[1][3]["wait"]
+
+
+def test_start_takes_a_feed_and_a_proof_from_elsewhere(booting, tmp_path):
+    new = "marzod-marzod-marzod-marzod"
+    (tmp_path / "feed").write_text("0w9")
+    (tmp_path / "proof").write_text('{"block_height": 1}')
+    argv = ["start", new, "--feed-file", str(tmp_path / "feed"), "--proof", str(tmp_path / "proof")]
+    assert cli.main(argv) == 0
+    cfg, feed, proof, _ = booting[0]
+    assert (cfg.name, feed, proof, cfg.verified) == (new, "0w9", {"block_height": 1}, True)
+    assert layout.spawn_proof(new) == proof
+    (tmp_path / "feed").write_text("not a feed")
+    for bad in (argv, argv[:3] + ["nowhere"]):
+        with pytest.raises(SystemExit):
+            cli.main(bad)
+
+
+def test_a_sync_without_peers_is_seeded_again(root, monkeypatch):
+    from gw import commands
+    now, seeded = [0.0], []
+    monkeypatch.setattr(commands.time, "time", lambda: now[0])
+    monkeypatch.setattr(commands.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(commands, "_chain_tip", lambda: None)
+    monkeypatch.setattr(commands.peers, "seed", lambda ship, **k: seeded.append(now[0]) or 25)
+    ship = Ship(layout.ShipConfig(name=COMET))
+    monkeypatch.setattr(ship, "synced", lambda: now[0] > 800)
+    monkeypatch.setattr(ship, "best_block", lambda: 1)
+    monkeypatch.setattr(ship, "peer_count", lambda: 0)
+    assert commands.watch_sync(ship) == 0
+    assert seeded == [360, 720]
+    now[0], seeded[:] = 0.0, []
+    monkeypatch.setattr(ship, "peer_count", lambda: 3)
+    assert commands.watch_sync(ship) == 0 and seeded == []
+
+
 # -------------------------------------------------------------- the client --
 
 def test_hoon_literals():

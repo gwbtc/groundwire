@@ -261,9 +261,10 @@ def build_parser() -> Parser:
     boot_flags(s)
     release_flags(s, "", "release to install first (default: what is installed)")
 
-    s = command("start", "start a ship", ship=True)
-    s.add_argument("--feed-file", default="", metavar="<path>", help="first boot: the feed from a finished mint")
-    s.add_argument("--proof", default="", metavar="<path>", help="first boot: the spawn proof")
+    s = command("start", "start a ship", ship=True, detail="boots an id you have minted, the first time")
+    s.add_argument("--feed-file", default="", metavar="<path>",
+                   help="first boot: the feed to boot (default: the mint's)")
+    s.add_argument("--proof", default="", metavar="<path>", help="first boot: the spawn proof (default: the mint's)")
     boot_flags(s)
     s.add_argument("--detached", action="store_true",
                    help="a plain background process that does not restart by itself")

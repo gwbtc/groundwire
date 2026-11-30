@@ -13,11 +13,13 @@ from pathlib import Path
 from . import domain, net, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
-from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, find_ship, list_ships, mint_dir, minted_ships,
-                     pick_ship, pill_file, platform_tag, release_info, self_argv, spawn_proof, validate_patp, vere_bin)
+from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, ensure_layout, find_ship, list_ships, mint_dir,
+                     minted_ships, pick_ship, pill_file, platform_tag, release_info, self_argv, spawn_proof,
+                     validate_patp, vere_bin)
 from .ship import GoofError, Ship, strand
 
 MIN_FREE_GB = 20
+RESEED = 300        # seconds without a peer before handing over more addresses
 # set when gw has just installed a release and started over as the new gw
 REEXEC = "GW_RELEASE_READY"
 
@@ -172,13 +174,10 @@ def cmd_start(args) -> int:
     ship = _ship_to_start(args)
     cfg = ship.cfg
     if not ship.exists:
-        if not args.feed_file:
-            raise GwError(f"{cfg.name} has not been booted; a first boot needs --feed-file "
-                          "(the baked feed from `gw causeway finalize`)")
-        feed = Path(args.feed_file).read_text().strip()
+        feed = _read(args.feed_file or boot_feed(cfg.name)).strip()
         if not feed.startswith("0w"):
-            raise GwError("the feed must be a @uw atom (0w...), the one `causeway finalize` wrote")
-        proof = json.loads(Path(args.proof).read_text()) if args.proof else spawn_proof(cfg.name)
+            raise GwError("the feed must be a @uw atom (0w...), the one `gw mint` wrote")
+        proof = _proof(args.proof) if args.proof else spawn_proof(cfg.name)
         cfg.read_proof(proof or {})
         _set_from_args(cfg, args)
         _keep_proof(cfg, args.proof)
@@ -209,6 +208,20 @@ def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = Fals
     return _after_start(ship, proof=None, first_boot=False, wait=wait, vps=vps)
 
 
+def _read(path) -> str:
+    try:
+        return Path(path).expanduser().read_text()
+    except (OSError, ValueError) as e:
+        raise GwError(f"could not read {path}: {getattr(e, 'strerror', None) or e}") from e
+
+
+def _proof(path: str) -> dict:
+    try:
+        return json.loads(_read(path))
+    except ValueError as e:
+        raise GwError(f"{path} is not a spawn proof") from e
+
+
 def _keep_proof(cfg: ShipConfig, proof: str) -> None:
     """Put a proof from elsewhere with the mint's files, which the first boot
     moves into the pier."""
@@ -217,7 +230,7 @@ def _keep_proof(cfg: ShipConfig, proof: str) -> None:
     mint_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     dest = mint_dir() / f"{cfg.name}-spawn.proof.json"
     with open(dest, "w", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
-        fh.write(Path(proof).read_text())
+        fh.write(_read(proof))
 
 
 def _set_from_args(cfg: ShipConfig, args) -> None:
@@ -433,7 +446,7 @@ def watch_sync(ship: Ship) -> int:
     filter headers at the tip."""
     step("Syncing with Bitcoin")
     tip = _chain_tip()
-    start = time.time()
+    start = seeded = time.time()
     prev = prev_t = 0
     while True:
         synced = ship.synced()
@@ -454,8 +467,13 @@ def watch_sync(ship: Ship) -> int:
             good("Synced")
             return 0
         info(line)
-        if el > 300 and npeers == 0:
-            warn("no peers after five minutes; `gw peers` hands the light client more addresses")
+        if npeers == 0 and time.time() - seeded > RESEED:
+            seeded = time.time()
+            try:
+                n = peers.seed(ship, batches=1, log=lambda msg: None)
+                info(f"no peers; handed the light client {n} more addresses")
+            except Exception as e:                           # noqa: BLE001
+                info(f"no peers, and no more addresses to hand over: {e}")
         time.sleep(60)
 
 
