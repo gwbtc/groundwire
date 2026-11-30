@@ -14,8 +14,8 @@ from pathlib import Path
 from . import domain, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
-from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, find_ship, list_ships, mint_dir, pill_file,
-                     minted_ships, pick_ship, platform_tag, release_info, self_argv, spawn_proof, validate_patp, vere_bin)
+from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, find_ship, list_ships, mint_dir, minted_ships,
+                     pick_ship, pill_file, platform_tag, release_info, self_argv, spawn_proof, validate_patp, vere_bin)
 from .ship import GoofError, Ship, strand
 
 MIN_FREE_GB = 20
@@ -498,8 +498,6 @@ def cmd_version(args) -> int:
 # ---------------------------------------------------------------------- ctl --
 
 def cmd_ctl(args) -> int:
-    if not args.ctl_cmd:
-        raise GwError("gw ctl [-s @p] scry|poke|eval|our ...")
     ship = _up_ship(args.ship)
     try:
         if args.ctl_cmd == "our":
@@ -600,10 +598,8 @@ def cmd_invite(args) -> int:
     _need_release()
     if args.invite_cmd == "create":
         cmd = ["invite", "create"] + (["--no-wait"] if args.no_wait else [])
-    elif args.invite_cmd == "show":
-        cmd = ["invite", "show", args.code]
     else:
-        raise GwError("gw invite create | gw invite show CODE")
+        cmd = ["invite", "show", args.code]
     return cmd_causeway("causeway", cmd)
 
 

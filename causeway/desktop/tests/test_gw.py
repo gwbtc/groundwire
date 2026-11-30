@@ -375,6 +375,53 @@ def test_every_subcommand_parses(argv):
     assert args.cmd == argv[0]
 
 
+def _parsers(p):
+    yield p
+    cmds = p._commands()
+    for sub in cmds.choices.values() if cmds else ():
+        yield from _parsers(sub)
+
+
+def test_help_is_plain():
+    top = cli.build_parser()
+    for p in _parsers(top):
+        text = p.format_help()
+        assert text == text.lower(), p.prog
+        assert "usage" not in text and "positional" not in text and "groundwire_dir" not in text
+        assert all(len(line) <= 82 for line in text.splitlines())
+        assert p is top or p.text, p.prog
+    text = top.format_help()
+    assert text.startswith("gw <command>\n\n  mint") and text.endswith("gw <command> --help for options\n")
+    rows = [ln for ln in text.splitlines() if ln.startswith("  ")]
+    names = [r.split()[0] for r in rows]
+    assert not set(names) & set(cli.HIDDEN)
+    # two spaces after the longest command
+    helps = {r.index(top._commands().choices[n].text) for r, n in zip(rows, names)}
+    assert helps == {2 + max(map(len, names)) + 2}
+
+
+@pytest.mark.parametrize("argv, first", [([], "gw <command>"), (["invite"], "gw invite <verb>"),
+                                         (["ctl"], "gw ctl <verb> [options]")])
+def test_a_command_left_unfinished_prints_its_help(argv, first, capsys):
+    assert cli.main(argv) == 0
+    out, err = capsys.readouterr()
+    assert out.startswith(first + "\n") and not err
+
+
+@pytest.mark.parametrize("argv, says", [(["nope"], "no command called nope"), (["invite", "nope"], "no verb called nope"),
+                                        (["start", "--nope"], "--nope")])
+def test_a_bad_command_line_is_one_line(argv, says, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(argv)
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and says in err and "usage" not in err and "choose from" not in err
+
+
+def test_json_goes_before_or_after_the_command():
+    parse = cli.build_parser().parse_args
+    assert parse(["--json", "status"]).json and parse(["status", "--json"]).json and not parse(["status"]).json
+
+
 def test_causeway_passthrough_is_not_parsed(monkeypatch):
     seen = {}
     from gw import commands
