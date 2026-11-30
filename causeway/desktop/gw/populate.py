@@ -3,7 +3,7 @@
 Each step has a name, a check and an apply, and prints one line.  Steps
 run in order on every start; a step that has succeeded once leaves a
 marker in the pier and is skipped from then on (delete the marker to
-re-run it).  ``gw populate`` re-runs them by hand; ``--only`` picks some.
+re-run it).
 
 Where the step list grows (#174 node defaults, #134 per-app onboarding,
 #133 per-agent setup), it grows here.

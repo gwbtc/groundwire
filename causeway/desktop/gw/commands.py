@@ -583,25 +583,12 @@ def _show(n) -> str:
     return "~" if n is None else _render(n)
 
 
-# ---------------------------------------------------------------- url, populate --
+# ---------------------------------------------------------------------- url --
 
 def cmd_url(args) -> int:
     ship = _up_ship(args.comet)
     step(f"A url for {ship.name}")
     good(f"https://{domain.ensure_domain(ship)}")
-    return 0
-
-
-def cmd_populate(args) -> int:
-    ship = _up_ship(args.comet)
-    only = {s.strip() for s in args.only.split(",") if s.strip()} or None
-    step("Setup steps")
-    for s in populate.STEPS:
-        if only and s.name not in only:
-            continue
-        if s.once:
-            ship.marker(s.name).unlink(missing_ok=True)
-    populate.run(populate.Context(ship=ship), only=only)
     return 0
 
 

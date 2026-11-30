@@ -279,9 +279,6 @@ def build_parser() -> Parser:
     command("url", "get a groundwire.me url for a ship", ship=True,
             detail="and a certificate for it; the ship must be reachable on port 80")
 
-    s = command("populate", "run the setup steps again", ship=True)
-    s.add_argument("--only", default="", metavar="<steps>", help="comma-separated step names")
-
     s = command("invite", "pay for someone else's id")
     isub = s.add_subparsers(dest="invite_cmd", metavar="<verb>", parser_class=Parser)
     i = isub.add_parser("create", text="print a funding address and an invite code, and wait for the sats")
