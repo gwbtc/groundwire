@@ -285,10 +285,11 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
                      log=log)
     good("Your comet is set up")
     if vps:
-        step("Getting your comet a domain name")
-        dom = domain.ensure_domain(ship)
-        if dom:
-            good(f"https://{dom}  (the certificate follows within minutes)")
+        step("Getting your comet a url")
+        try:
+            good(f"https://{domain.ensure_domain(ship)}  (the certificate follows within minutes)")
+        except GwError as e:
+            warn(str(e))            # the ship is up regardless
     rc = 0
     if wait:
         try:
@@ -582,16 +583,13 @@ def _show(n) -> str:
     return "~" if n is None else _render(n)
 
 
-# -------------------------------------------------------- name, peers, populate --
+# --------------------------------------------------------- url, peers, populate --
 
-def cmd_name(args) -> int:
+def cmd_url(args) -> int:
     ship = _up_ship(args.comet)
-    step(f"A name for {ship.name}")
-    dom = domain.ensure_domain(ship)
-    if dom:
-        good(f"name: https://{dom}")
-        return 0
-    return 1
+    step(f"A url for {ship.name}")
+    good(f"https://{domain.ensure_domain(ship)}")
+    return 0
 
 
 def cmd_peers(args) -> int:

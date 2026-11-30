@@ -579,6 +579,58 @@ def test_code_goes_to_the_clipboard_or_the_screen(managed, monkeypatch, tmp_path
     assert json.loads(capsys.readouterr().out) == {"ship": "~" + COMET, "code": "lidlut-tabwed-pillex-ridrup"}
 
 
+def test_url_stops_at_the_first_thing_in_the_way(managed, monkeypatch, capsys):
+    from gw import domain
+    up, _ = managed
+    did = []
+    state = {"domain": "", "agent": False}
+    monkeypatch.setattr(domain.os, "geteuid", lambda: 501)
+    monkeypatch.setattr(Ship, "domain", lambda self, t=0: did.append("domain") or state["domain"])
+    monkeypatch.setattr(Ship, "has_desk", lambda self, d: did.append("desk") or True)
+    monkeypatch.setattr(Ship, "wait_agent", lambda self, d, **k: state["agent"])
+    monkeypatch.setattr(Ship, "khan", lambda self, b, timeout: did.append("thread") or (N.tas("thread-fail"), 0))
+    ip = domain.public_ip
+    monkeypatch.setattr(domain, "public_ip", lambda: did.append("ip") or "1.2.3.4")
+
+    def url():
+        did.clear()
+        try:
+            code = cli.main(["url"])
+        except SystemExit as e:
+            code = e.code
+        out, err = capsys.readouterr()
+        errors = [ln for ln in err.splitlines() if ln]
+        assert (code, len(errors)) in ((0, 0), (1, 1))
+        return errors[0][2:] if errors else out.splitlines()[-1][2:]
+
+    layout.ShipConfig(name=COMET, http_port=8088).save()
+    assert url() == "port 80 does not reach this ship, which is on port 8088" and did == []
+    layout.ShipConfig(name=COMET, http_port=80).save()
+    assert "%dns is not running" in url() and did == ["domain", "desk"]
+    state["agent"] = True
+    assert "%thread-fail" in url() and did == ["domain", "desk", "ip", "thread"]
+    state["domain"] = "x.groundwire.me"
+    assert url() == "https://x.groundwire.me" and did == ["domain"]
+
+    def offline(*a, **k):
+        raise layout.GwError("could not reach api.ipify.org: timed out")
+    monkeypatch.setattr(domain.net, "urlopen", offline)
+    with pytest.raises(layout.GwError, match="public address"):
+        ip()
+
+
+def test_start_vps_says_why_there_is_no_url_and_goes_on(root, monkeypatch, capsys):
+    from gw import commands
+    ship = Ship(layout.ShipConfig(name=COMET, http_port=8088))
+    for attr, v in (("running", True), ("has_desk", False), ("peer_count", 9), ("domain", "")):
+        monkeypatch.setattr(Ship, attr, lambda self, *a, v=v: v)
+    monkeypatch.setattr(commands.domain.os, "geteuid", lambda: 501)
+    monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
+    monkeypatch.setattr(commands.release, "ensure_on_path", lambda: True)
+    assert commands._after_start(ship, proof=None, first_boot=False, wait=False, vps=True) == 0
+    assert capsys.readouterr().err.splitlines() == ["! port 80 does not reach this ship, which is on port 8088"]
+
+
 # ---------------------------------------------------------------- populate --
 
 def test_populate_steps_are_named_and_ordered():
@@ -626,7 +678,7 @@ def test_chorus_mcp_waits_on_gall_then_imports(tmp_path, monkeypatch):
     ["install"], ["mint", "--invite", "x", "--prefix", "los", "--candidates", "3", "--pick", "2"],
     ["start", "~sampel", "--feed-file", "f"], ["stop", "~sampel"], ["status", "--watch"],
     ["code"], ["ctl", "-s", "~sampel", "scry", "bitcoin-client", "/is-synced"],
-    ["ctl", "poke", "hood", "helm-hi", "!>(~)"], ["name"], ["peers", "--count", "5"],
+    ["ctl", "poke", "hood", "helm-hi", "!>(~)"], ["url"], ["peers", "--count", "5"],
     ["populate", "--only", "hi"], ["update", "--version", "groundwire-alpha-2026.11.5"],
     ["install", "--prerelease"], ["update", "--prerelease"], ["mint", "--prerelease"],
     ["invite", "create"], ["invite", "show", "01ab"], ["ships"], ["version"],
@@ -683,7 +735,7 @@ def test_json_goes_before_or_after_the_command():
     assert parse(["--json", "status"]).json and parse(["status", "--json"]).json and not parse(["status"]).json
 
 
-@pytest.mark.parametrize("cmd", ["mine", "logs"])
+@pytest.mark.parametrize("cmd", ["mine", "logs", "name"])
 def test_a_removed_command_does_not_parse(cmd):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args([cmd])
