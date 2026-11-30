@@ -72,7 +72,7 @@ ConditionPathExists={ship.pier}/.urb
 [Service]
 Type=simple
 WorkingDirectory={ship.pier.parent}
-ExecStartPre=/bin/rm -f {ship.pier}/.vere.lock
+ExecStartPre=/bin/rm -f {_sq(str(ship.pier / '.vere.lock'))}
 ExecStart={exec_line}
 Restart=always
 RestartSec=10

@@ -4,7 +4,7 @@ One install root (``~/.groundwire``; ``$GROUNDWIRE_DIR`` moves it for tests):
 
     bin/                 gw, gw-vere, comet_miner and the pill: the one installed release
     piers/<name>/        one ship and everything about it, portable between machines:
-        .urb/ .bin/ ...      vere's own files
+        .urb/ .bin/ .run ... vere's own files; .run is the vere this ship runs on
         ship.toml            the ship's settings; names nothing on this machine
         ship.log             vere's output
         setup.log            what the setup steps did

@@ -1,9 +1,8 @@
 """Releases: find, fetch, verify, install.
 
 ``bin/`` holds the one installed release; nothing else on disk is a copy of
-it.  Each file goes in with a rename, so a running ship keeps the binary it
-started with (Linux and macOS both keep an unlinked file alive) and uses the
-new one the next time it starts.
+it.  A ship runs the vere in its own pier, so a new release here changes no
+ship until `gw update <ship>` copies its vere in.
 """
 
 from __future__ import annotations

@@ -9,6 +9,7 @@ thread, so an agent that is not there answers nothing instead of taking
 
 from __future__ import annotations
 
+import filecmp
 import os
 import re
 import shutil
@@ -82,6 +83,45 @@ class Ship:
     def sock(self) -> Path:
         return self.pier / ".urb" / "conn.sock"
 
+    # -------------------------------------------------------------- vere --
+    @property
+    def vere(self) -> Path:
+        """The pier's own vere, which every start uses."""
+        return self.pier / ".run"
+
+    def dock(self, vere: Path | None = None) -> None:
+        """Copy a vere into the pier: the installed one unless told.  Not
+        while the ship runs."""
+        vere = vere or vere_bin()
+        try:
+            out = subprocess.run([str(vere), "--version"], capture_output=True, text=True, timeout=60).stdout
+            version = out.split()[1]                # urbit 4.6-e8986f4
+            # dock fails when the pier has a copy of this version already
+            for old in (self.pier / ".bin").glob(f"*/vere-v{version}-*"):
+                old.unlink()
+            r = subprocess.run([str(vere), "dock", str(self.pier)], capture_output=True, text=True, timeout=120)
+            why = (r.stdout + r.stderr).strip()
+            docked = r.returncode == 0 and filecmp.cmp(vere, self.vere, shallow=False)
+        except (OSError, IndexError, subprocess.SubprocessError) as e:
+            why, docked = str(e), False
+        if not docked:
+            raise GwError(f"could not copy {vere} into {self.pier}\n{why}".rstrip())
+        self.mark("docked")
+
+    def ensure_docked(self) -> None:
+        """Make sure the pier has a vere that runs on this machine.  Before
+        piers ran their own, the one docked at the first boot could be older
+        than the one the ship last ran on: replace it, once."""
+        ours = self.cfg.path.exists() and not self.marker("docked").exists()
+        if ours or not self._vere_runs():
+            self.dock()
+
+    def _vere_runs(self) -> bool:
+        try:
+            return subprocess.run([str(self.vere), "--version"], capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
     def marker(self, what: str) -> Path:
         """A file in the pier that says a setup step is done, or not wanted."""
         return self.pier / ".gw" / what
@@ -109,20 +149,18 @@ class Ship:
         return rows
 
     def king_pid(self) -> int | None:
-        pier = str(self.pier)
+        pier, own = str(self.pier), str(self.vere)
         for pid, args in self._ps():
-            if "gw-vere" in args and "--snap-dir" not in args and pier in args.split():
+            if "--snap-dir" in args:
+                continue
+            if f"{args} ".startswith(f"{own} ") or ("gw-vere" in args and f" {pier} " in f"{args} "):
                 return pid
         return None
 
     def serf_pid(self) -> int | None:
-        pier = str(self.pier)
         for pid, args in self._ps():
-            parts = args.split()
-            if "--snap-dir" in parts:
-                i = parts.index("--snap-dir")
-                if i + 1 < len(parts) and parts[i + 1] == pier:
-                    return pid
+            if f" --snap-dir {self.pier} " in f"{args} ":
+                return pid
         return None
 
     def running(self) -> bool:
@@ -140,7 +178,7 @@ class Ship:
 
     # ---------------------------------------------------------- vere argv --
     def restart_argv(self) -> list[str]:
-        args = [str(vere_bin()), "-t", "--loom", str(self.cfg.loom)]
+        args = [str(self.vere), "-t", "--loom", str(self.cfg.loom)]
         if self.cfg.ames_port:
             args += ["-p", str(self.cfg.ames_port)]
         args += ["--http-port", str(self.cfg.http_port), str(self.pier)]

@@ -152,6 +152,7 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
         window.path = ship.log
         cfg.save()
         _wait_and_check(ship, quiet=True)
+        ship.mark("docked")             # vere did, as it booted
         if service.kind() != "detached":
             # hand the running pier to the service manager: stop the bootstrap
             # process, then let the unit start it (one short replay)
@@ -189,6 +190,7 @@ def cmd_start(args) -> int:
         info(f"already running (pid {ship.king_pid() or ship.serf_pid()})")
     else:
         cfg.http_port = _free_http_port(cfg.http_port)
+        ship.ensure_docked()
         if args.detached:
             ship.settle()
             ship.spawn_detached(ship.restart_argv())
@@ -582,6 +584,7 @@ def cmd_update(args) -> int:
         if ship.running():
             stop_first()
         step(f"Restarting {ship.name} on {tag}")
+        ship.dock(GW_DIR / "bin" / "gw-vere")
         # start, as the new gw
         _become_installed_gw(["start", ship.name, "--no-wait"])
         service.start(ship)

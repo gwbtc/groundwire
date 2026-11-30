@@ -134,7 +134,7 @@ def test_a_first_boot_moves_its_files_in_once_vere_has_made_the_pier(tmp_path, m
     monkeypatch.setattr(commands, "_wait_and_check", lambda ship, quiet: None)
     monkeypatch.setattr(commands, "_after_start", lambda ship, **k: 0)
     assert commands.first_boot(cfg, "0w0", {}, wait=False) == 0
-    assert {f.name for f in pier.iterdir()} == {".urb", "mint", "ship.log", "ship.toml"}
+    assert {f.name for f in pier.iterdir()} == {".gw", ".urb", "mint", "ship.log", "ship.toml"}
     assert (pier / "mint" / f"{COMET}-boot.feed").exists()
     assert [f.name for f in (tmp_path / "var").rglob("*") if f.is_file()] == []
 
@@ -316,6 +316,73 @@ def test_systemd_unit_text_names_the_pier_and_restarts(root, monkeypatch):
     assert str(ship.pier) in text and "--http-port 8081" in text and "-p 34567" in text
     assert f"ConditionPathExists={ship.pier}/.urb" in text
     assert "-c " not in text and "-G " not in text          # the restart form, never a boot
+
+
+# ------------------------------------------------------- the pier's vere --
+
+FAKE_VERE = """#!/bin/sh
+# VERSION BUILD
+case "$1" in
+  --version) echo "urbit VERSION" ;;
+  dock) d="$2/.bin/once"; mkdir -p "$d"; f="$d/vere-vVERSION-os"
+        [ -e "$f" ] && { echo File exists; exit 1; }
+        cp "$0" "$f" && ln -f "$f" "$2/.run" ;;
+esac
+"""
+
+
+def _vere(path, version, build="1"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(FAKE_VERE.replace("VERSION", version).replace("BUILD", build))
+    path.chmod(0o755)
+    return path
+
+
+def test_a_ship_runs_the_vere_in_its_pier(root):
+    ship = Ship(layout.ShipConfig(name=COMET))
+    installed = _vere(root / "bin" / "gw-vere", "1.0")
+    # a pier from somewhere else keeps the vere it came with
+    _vere(ship.vere, "0.9")
+    ship.ensure_docked()
+    assert "0.9" in ship.vere.read_text()
+    assert ship.restart_argv()[0] == str(ship.pier / ".run")
+    # one that gw used to run on bin/gw-vere moves to it, once
+    ship.cfg.save()
+    ship.ensure_docked()
+    assert ship.vere.read_text() == installed.read_text()
+    new = _vere(root / "bin" / "gw-vere", "1.1")
+    ship.ensure_docked()
+    assert "1.0" in ship.vere.read_text()
+    ship.dock()
+    assert ship.vere.read_text() == new.read_text()
+    # the same version built again, and one that had been docked before
+    for v, build in (("1.1", "2"), ("1.0", "2")):
+        new = _vere(root / "bin" / "gw-vere", v, build)
+        ship.dock()
+        assert ship.vere.read_text() == new.read_text()
+    # a vere for another machine does not run here
+    ship.vere.unlink()
+    ship.vere.write_bytes(b"\x7fELF")
+    ship.vere.chmod(0o755)
+    ship.ensure_docked()
+    assert ship.vere.read_text() == new.read_text()
+    new.write_text("#!/bin/sh\nexit 1\n")
+    with pytest.raises(layout.GwError, match="could not copy"):
+        ship.dock()
+
+
+def test_a_ship_is_running_on_its_own_vere_or_the_installed_one(root, monkeypatch):
+    ship = Ship(layout.ShipConfig(name=COMET))
+    pier, rows = str(ship.pier), []
+    monkeypatch.setattr(Ship, "_ps", lambda self: rows)
+    for args, king, serf in (
+            (f"{pier}/.run -t --loom 32 --http-port 8080 {pier}", 7, None),
+            (f"/x/bin/gw-vere -t --loom 32 --http-port 8080 {pier}", 7, None),
+            (f"/x/bin/gw-vere -t -c {pier} -w x", 7, None),
+            (f"{pier}/.run work --snap-dir {pier} --loom 32", None, 7),
+            (f"{pier}2/.run -t {pier}2", None, None), (f"less {pier}/ship.log", None, None)):
+        rows[:] = [(7, args)]
+        assert (ship.king_pid(), ship.serf_pid()) == (king, serf), args
 
 
 # ---------------------------------------------------------------- populate --
