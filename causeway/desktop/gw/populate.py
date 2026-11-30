@@ -133,7 +133,7 @@ def _shell_desks(ctx: Context) -> ShipWeb:
 
 
 def _change_key(ctx: Context):
-    return ctx.ship.cfg.mint_dir / f"{ctx.ship.name}-change.key.json"
+    return ctx.ship.cfg.mint_dir / f"{ctx.ship.cfg.patp.lstrip('~')}-change.key.json"
 
 
 def wallet_sweep(ctx: Context) -> str | None:

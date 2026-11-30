@@ -28,6 +28,7 @@ import platform as _platform
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from . import nyms
 
@@ -137,7 +138,8 @@ def ensure_layout() -> None:
 
 @dataclass
 class ShipConfig:
-    name: str                       # the @p without the ~
+    name: str                       # the pier's folder: the @p without the ~, unless renamed
+    urbit_id: str = ""              # the @p, once ship.toml says it
     verified: bool = False          # attested on chain
     sponsor: str = DEFAULT_SPONSOR  # a @p, or "" for none
     sponsor_verified: bool = True
@@ -149,7 +151,7 @@ class ShipConfig:
 
     @property
     def patp(self) -> str:
-        return "~" + self.name
+        return self.urbit_id or "~" + self.name
 
     @property
     def pier(self) -> Path:
@@ -202,12 +204,11 @@ class ShipConfig:
 
     @classmethod
     def load(cls, name: str) -> "ShipConfig":
-        name = name.lstrip("~")
-        cfg = cls(name=name)
+        cfg = cls(name=name if pier_path(name).is_dir() else name.lstrip("~"))
         if cfg.path.exists():
             cfg._read(_read_toml(cfg.path))
         else:
-            cfg.read_proof(spawn_proof(name) or {})
+            cfg.read_proof(spawn_proof(cfg.name) or {})
         return cfg
 
     def _read(self, data: dict) -> None:
@@ -219,9 +220,9 @@ class ShipConfig:
                 self.sponsor_verified = _one_dot(v)
             elif k == "sponsor_urbit_id":
                 self.sponsor = v
-            elif k in ("http_port", "ames_port", "loom", "peer_discovery"):
+            elif k in ("urbit_id", "http_port", "ames_port", "loom", "peer_discovery"):
                 setattr(self, k, v)
-            elif k != "urbit_id":
+            else:
                 self.extra[key] = v
 
 
@@ -245,8 +246,9 @@ def settle_mint(name: str) -> None:
 def spawn_proof(name: str) -> dict | None:
     """The ship's spawn proof: from its pier, or from var/mint before it has one."""
     found: list[Path] = []
-    for d in (pier_path(name) / "mint", mint_dir()):
-        found += sorted(d.glob(f"{name}-spawn*.proof.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    # a pier holds one ship's files, whatever its folder is called
+    for d, who in ((pier_path(name) / "mint", "*"), (mint_dir(), name)):
+        found += sorted(d.glob(f"{who}-spawn*.proof.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     for p in found:
         try:
             return json.loads(p.read_text())
@@ -304,16 +306,53 @@ def list_ships() -> list[str]:
     return sorted(p.parent.name for p in piers_dir().glob("*/.urb"))
 
 
-def the_ship(name: str | None) -> ShipConfig:
-    """Resolve ``--comet``/positional name, or the lone ship here."""
-    if name:
-        return ShipConfig.load(name.strip().lstrip("~"))
-    ships = list_ships()
+def boot_feed(name: str) -> Path:
+    """Where a finished mint leaves the feed to boot."""
+    return mint_dir() / f"{name}-boot.feed"
+
+
+def minted_ships() -> list[str]:
+    """Every finished mint with no pier yet."""
+    ships = {ShipConfig.load(s).patp for s in list_ships()}
+    names = [p.name[:-len("-boot.feed")] for p in mint_dir().glob("*-boot.feed") if p.stat().st_size]
+    return sorted(n for n in names if "~" + n not in ships)
+
+
+def find_ship(who: str) -> str:
+    """The ship someone named: its folder in piers/, its @p with or without
+    the ~, or a path to its pier."""
+    who = who.strip()
+    if os.sep in who:
+        p = Path(who).expanduser().resolve()
+        if p.parent != piers_dir().resolve() or p.name not in list_ships():
+            raise GwError(f"no pier at {p}" if p.parent == piers_dir().resolve()
+                          else f"{p} is not a pier in {piers_dir()}")
+        return p.name
+    name, ships = who.lstrip("~"), list_ships()
+    for s in (who, name):
+        if s in ships:
+            return s
+    renamed = [s for s in ships if ShipConfig.load(s).patp == "~" + name]
+    if len(renamed) == 1:
+        return renamed[0]
+    if renamed:
+        raise GwError("say which:\n" + "\n".join(renamed))
+    if name in minted_ships():
+        return name
+    raise GwError(f"no ship called {name}; `gw ships` lists the ones here")
+
+
+def pick_ship(who: str | None, candidates: Callable[[], list[str]], none: str) -> ShipConfig:
+    """The ship someone named or, when they named none, the only one the
+    command can act on.  *none* says why there is nothing to act on."""
+    if who:
+        return ShipConfig.load(find_ship(who))
+    ships = candidates()
     if len(ships) == 1:
         return ShipConfig.load(ships[0])
     if not ships:
-        raise GwError(f"no ship under {GW_DIR}; mint one with `gw mint`")
-    raise GwError("more than one ship here; say which: " + ", ".join("~" + s for s in ships))
+        raise GwError(none)
+    raise GwError("say which:\n" + "\n".join(ships))
 
 
 # --------------------------------------------------------------- release.txt --

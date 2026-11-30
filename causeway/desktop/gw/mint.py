@@ -57,7 +57,7 @@ def mint(args) -> int:
             raise GwError("causeway finalize failed. Your comet is minted and on chain; nothing is lost. "
                           f"Re-run:\n      gw causeway finalize {proof_path} --feed-file {spawn_feed} "
                           f"--out-feed {baked}\n"
-                          f"    then  gw start '~{name}' --feed-file {baked} --proof {proof_path}")
+                          f"    then  gw start {name} --feed-file {baked} --proof {proof_path}")
         good("Confirmed")
         feed = baked.read_text().strip()
         # finalize recorded the confirmation in the proof

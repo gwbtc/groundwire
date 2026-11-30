@@ -147,14 +147,86 @@ def test_validate_patp():
             layout.validate_patp(bad)
 
 
-def test_the_ship_needs_exactly_one_without_a_name(tmp_path, monkeypatch):
-    monkeypatch.setattr(layout, "GW_DIR", tmp_path)
+OTHER = "sampel-palnet-sampel-palnet"
+
+
+def test_a_ship_goes_by_its_name_its_patp_or_the_path_to_its_pier(root, monkeypatch):
+    for who in (COMET, "~" + COMET, str(root / "piers" / COMET), str(root / "piers" / COMET) + "/"):
+        assert layout.find_ship(who) == COMET
+    monkeypatch.chdir(root)
+    assert layout.find_ship(f"piers/{OTHER}/") == OTHER
+    for bad in ("marzod-marzod-marzod-marzod", "./piers/nowhere", str(root), str(root / "elsewhere" / COMET), "los"):
+        with pytest.raises(layout.GwError):
+            layout.find_ship(bad)
+
+
+def test_a_finished_mint_has_a_name_before_it_has_a_pier(root):
+    new = "marzod-marzod-marzod-marzod"
+    layout.mint_dir().mkdir()
+    for name in (new, COMET):
+        layout.boot_feed(name).write_text("0w0")
+    layout.boot_feed("binzod-binzod-binzod-binzod").touch()      # cut short
+    (layout.mint_dir() / "dozzod-dozzod-dozzod-dozzod-spawn.feed").write_text("0w0")
+    assert layout.minted_ships() == [new]
+    assert layout.find_ship("~" + new) == new
+
+
+def test_a_renamed_pier_keeps_its_identity(root):
+    layout.ShipConfig(name=COMET).save()
+    (root / "piers" / COMET).rename(root / "piers" / "my ship")
+    cfg = layout.ShipConfig.load("my ship")
+    assert (cfg.name, cfg.patp) == ("my ship", "~" + COMET)
+    cfg.save()
+    assert layout.ShipConfig.load("my ship").patp == "~" + COMET
+    assert layout.find_ship("my ship") == layout.find_ship("~" + COMET) == "my ship"
+    layout.mint_dir().mkdir()
+    layout.boot_feed(COMET).write_text("0w0")
+    assert layout.minted_ships() == []
+
+
+def test_without_a_name_the_only_candidate_is_it():
+    pick = lambda ships: layout.pick_ship(None, lambda: ships, "nothing to do")  # noqa: E731
+    assert pick([COMET]).name == COMET
+    with pytest.raises(layout.GwError, match="^nothing to do$"):
+        pick([])
+    with pytest.raises(layout.GwError) as e:
+        pick([COMET, OTHER])
+    assert str(e.value).splitlines()[1:] == [COMET, OTHER]
+
+
+def test_each_command_picks_from_the_ships_it_can_act_on(root, monkeypatch):
+    import types
+    from gw import commands
+    up = {COMET}
+    monkeypatch.setattr(Ship, "running", lambda self: self.name in up)
+    start = lambda who=None, feed="": commands._ship_to_start(  # noqa: E731
+        types.SimpleNamespace(comet=who, feed_file=feed)).name
+    assert start() == OTHER
+    assert commands._running_ship(None).name == commands._up_ship(None).name == COMET
+    with pytest.raises(layout.GwError, match=f"(?m)^{COMET}$"):
+        commands._any_ship(None)
+    # a name skips the filter
+    assert start(COMET) == COMET and commands._running_ship(OTHER).name == OTHER
+    with pytest.raises(layout.GwError, match=f"gw start {OTHER}"):
+        commands._up_ship("~" + OTHER)
+    # a feed may be for a ship that is not here yet; a name alone may not
+    new = "marzod-marzod-marzod-marzod"
+    assert start("~" + new, "f") == new
     with pytest.raises(layout.GwError):
-        layout.the_ship(None)
-    for n in ("one-pier-one-pier-one-pier-one-pier", "two-pier-two-pier-two-pier-two-pier"):
-        (tmp_path / "piers" / n / ".urb").mkdir(parents=True)
-    with pytest.raises(layout.GwError):
-        layout.the_ship(None)
+        start(new)
+    layout.mint_dir().mkdir()
+    layout.boot_feed(new).write_text("0w0")
+    with pytest.raises(layout.GwError) as e:
+        start()
+    assert str(e.value).splitlines()[1:] == [OTHER, new]
+    up.add(OTHER)
+    assert start() == new
+    layout.boot_feed(new).unlink()
+    with pytest.raises(layout.GwError, match="every ship is running"):
+        start()
+    up.clear()
+    with pytest.raises(layout.GwError, match="no ship is running"):
+        commands._running_ship(None)
 
 
 # -------------------------------------------------------------- the client --

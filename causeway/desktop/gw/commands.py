@@ -14,13 +14,50 @@ from pathlib import Path
 from . import domain, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
-from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, list_ships, mint_dir, pill_file, platform_tag,
-                     release_info, self_argv, spawn_proof, the_ship, validate_patp, vere_bin)
+from .layout import (GW_DIR, GwError, ShipConfig, ensure_layout, find_ship, list_ships, mint_dir, pill_file,
+                     minted_ships, pick_ship, platform_tag, release_info, self_argv, spawn_proof, validate_patp, vere_bin)
 from .ship import GoofError, Ship, strand
 
 MIN_FREE_GB = 20
 # set when gw has just installed a release and started over as the new gw
 REEXEC = "GW_RELEASE_READY"
+
+
+# ----------------------------------------------------------- which ship --
+
+def _ships(running: bool) -> list[str]:
+    return [s for s in list_ships() if Ship(ShipConfig.load(s)).running() == running]
+
+
+def _any_ship(who: str | None) -> Ship:
+    return Ship(pick_ship(who, list_ships, "no ships here; mint one with `gw mint`"))
+
+
+def _running_ship(who: str | None) -> Ship:
+    """A ship to stop or ask something of.  One that is named need not run."""
+    return Ship(pick_ship(who, lambda: _ships(running=True), "no ship is running"))
+
+
+def _up_ship(who: str | None) -> Ship:
+    ship = _running_ship(who)
+    if not ship.running():
+        raise GwError(f"{ship.name} is not running; start it first:  gw start {ship.name}")
+    return ship
+
+
+def _startable() -> list[str]:
+    return _ships(running=False) + minted_ships()
+
+
+def _ship_to_start(args) -> Ship:
+    none = "every ship is running" if list_ships() else "no ships here; mint one with `gw mint`"
+    # a feed from elsewhere boots a ship nothing here knows
+    if args.comet and args.feed_file:
+        try:
+            find_ship(args.comet)
+        except GwError:
+            return Ship(ShipConfig.load(validate_patp(args.comet)))
+    return Ship(pick_ship(args.comet, _startable, none))
 
 
 # ------------------------------------------------------------------ install --
@@ -37,7 +74,7 @@ def cmd_install(args) -> int:
     if not on_path:
         info("Open a new terminal to use gw")
     info("Mint a new comet:       gw mint")
-    info("Start a comet you have:  gw start ~name")
+    info("Start a comet you have:  gw start <name>")
     return 0
 
 
@@ -101,7 +138,7 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
     does."""
     ship = Ship(cfg)
     if ship.exists:
-        raise GwError(f"{ship.pier} already exists; `gw start '{cfg.patp}'` restarts it")
+        raise GwError(f"{ship.pier} already exists; `gw start {cfg.name}` restarts it")
     boot_pill = pill_file(pill)
     step("Booting your comet ")
     cfg.http_port = _free_http_port(cfg.http_port)
@@ -121,7 +158,7 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
             # process, then let the unit start it (one short replay)
             if not ship.terminate():
                 raise GwError("the comet did not stop after its first boot; leaving it as it is. "
-                              f"Run `gw stop '{cfg.patp}'` and `gw start '{cfg.patp}'` later, so that it "
+                              f"Run `gw stop {cfg.name}` and `gw start {cfg.name}` later, so that it "
                               "restarts by itself.")
             service.start(ship)
             _wait_and_check(ship, quiet=True)
@@ -132,12 +169,11 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
 def cmd_start(args) -> int:
     ensure_layout()
     _need_release()
-    name = validate_patp(args.comet) if args.comet else None
-    cfg = the_ship(name)
-    ship = Ship(cfg)
+    ship = _ship_to_start(args)
+    cfg = ship.cfg
     if not ship.exists:
         if not args.feed_file:
-            raise GwError(f"no pier for {cfg.patp} under {GW_DIR}; a first boot needs --feed-file "
+            raise GwError(f"{cfg.name} has not been booted; a first boot needs --feed-file "
                           "(the baked feed from `gw causeway finalize`)")
         feed = Path(args.feed_file).read_text().strip()
         if not feed.startswith("0w"):
@@ -149,7 +185,7 @@ def cmd_start(args) -> int:
         return first_boot(cfg, feed, proof, wait=not args.no_wait, pill=args.pill,
                           gateway=args.gateway, vps=args.vps)
     _set_from_args(cfg, args)
-    step(f"Starting {cfg.patp}")
+    step(f"Starting {cfg.name}")
     if ship.running():
         info(f"already running (pid {ship.king_pid() or ship.serf_pid()})")
     else:
@@ -162,7 +198,7 @@ def cmd_start(args) -> int:
     cfg.save()
     with LogWindow(ship.log):
         _wait_and_check(ship, quiet=True)
-    good(f"{cfg.patp} is up")
+    good(f"{cfg.name} is up")
     return _after_start(ship, proof=None, first_boot=False, wait=not args.no_wait, vps=args.vps)
 
 
@@ -320,9 +356,9 @@ def _ship_url(ship: Ship) -> str:
 # --------------------------------------------------------------------- stop --
 
 def cmd_stop(args) -> int:
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
-    step(f"Stopping {cfg.patp}")
+    ship = _running_ship(args.comet)
+    args.comet = ship.name          # gw restart starts this one again
+    step(f"Stopping {ship.name}")
     if not ship.running():
         service.stop(ship)
         info("not running")
@@ -352,14 +388,14 @@ def cmd_restart(args) -> int:
 # ------------------------------------------------------------------- status --
 
 def cmd_status(args) -> int:
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
+    ship = _any_ship(args.comet)
+    cfg = ship.cfg
     d = ship.status()
     d["service"] = service.state(ship)
     if args.json:
         print(json.dumps(d, indent=2))
         return 0
-    step(f"Status of {cfg.patp}")
+    step(f"Status of {cfg.name}")
     kv("Release", d["release"] or "?")
     kv("Pier", ship.pier)
     kv("Log", d["log"])
@@ -427,10 +463,7 @@ def _chain_tip() -> int | None:
 # --------------------------------------------------------------- code, logs --
 
 def cmd_code(args) -> int:
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
-    if not ship.running():
-        raise GwError(f"the comet is not running; start it first:  gw start {cfg.patp}")
+    ship = _up_ship(args.comet)
     code = ship.code(90)
     if not code:
         raise GwError("could not read the code from the comet (it may still be booting); try again in a minute")
@@ -439,8 +472,7 @@ def cmd_code(args) -> int:
 
 
 def cmd_logs(args) -> int:
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
+    ship = _any_ship(args.comet)
     if not ship.log.exists():
         raise GwError(f"no log at {ship.log}")
     cmd = ["tail", "-n", str(args.n)] + (["-f"] if args.follow else []) + [str(ship.log)]
@@ -453,7 +485,7 @@ def cmd_ships(args) -> int:
         ship = Ship(cfg)
         running = ship.running()
         dom = ship.domain(5) if running and ship.answers(5) else ""
-        print(f"~{s}  {'running' if running else 'stopped'}  port {cfg.http_port}"
+        print(f"{s}  {'running' if running else 'stopped'}  port {cfg.http_port}"
               + (f"  https://{dom}" if dom else ""))
     return 0
 
@@ -466,10 +498,9 @@ def cmd_version(args) -> int:
 # ---------------------------------------------------------------------- ctl --
 
 def cmd_ctl(args) -> int:
-    cfg = the_ship(validate_patp(args.ship) if args.ship else None)
-    ship = Ship(cfg)
     if not args.ctl_cmd:
         raise GwError("gw ctl [-s @p] scry|poke|eval|our ...")
+    ship = _up_ship(args.ship)
     try:
         if args.ctl_cmd == "our":
             print(ship.our())
@@ -503,11 +534,8 @@ def _show(n) -> str:
 # -------------------------------------------------------- name, peers, populate --
 
 def cmd_name(args) -> int:
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
-    if not ship.running():
-        raise GwError(f"the comet is not running; start it first:  gw start {cfg.patp}")
-    step(f"A name for {cfg.patp}")
+    ship = _up_ship(args.comet)
+    step(f"A name for {ship.name}")
     dom = domain.ensure_domain(ship)
     if dom:
         good(f"name: https://{dom}")
@@ -516,8 +544,7 @@ def cmd_name(args) -> int:
 
 
 def cmd_peers(args) -> int:
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
+    ship = _running_ship(args.comet)
     step("Seeding peers")
     n = peers.seed(ship, batches=1, size=args.count, log=info)
     good(f"handed {n} addresses to the light client; `gw status` shows the live count")
@@ -525,10 +552,7 @@ def cmd_peers(args) -> int:
 
 
 def cmd_populate(args) -> int:
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
-    if not ship.running():
-        raise GwError(f"the comet is not running; start it first:  gw start {cfg.patp}")
+    ship = _up_ship(args.comet)
     only = {s.strip() for s in args.only.split(",") if s.strip()} or None
     step("Setup steps")
     for s in populate.STEPS:
@@ -544,8 +568,7 @@ def cmd_populate(args) -> int:
 
 def cmd_update(args) -> int:
     ensure_layout()
-    cfg = the_ship(validate_patp(args.comet) if args.comet else None)
-    ship = Ship(cfg)
+    ship = _any_ship(args.comet)
     step("Fetching the release")
     before = release.installed(platform_tag())
     was_running = ship.running()
@@ -561,13 +584,13 @@ def cmd_update(args) -> int:
         # nothing was switched, but this ship may predate what is installed
         if ship.running():
             stop_first()
-        step(f"Restarting {cfg.patp} on {tag}")
+        step(f"Restarting {ship.name} on {tag}")
         # start, as the new gw
-        _become_installed_gw(["start", cfg.patp, "--no-wait"])
+        _become_installed_gw(["start", ship.name, "--no-wait"])
         service.start(ship)
         with LogWindow(ship.log):
             _wait_and_check(ship, quiet=True)
-    good(f"{cfg.patp} is on {tag}; its desks follow the sponsor by OTA")
+    good(f"{ship.name} is on {tag}; its desks follow the sponsor by OTA")
     return 0
 
 
