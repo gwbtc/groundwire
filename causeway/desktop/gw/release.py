@@ -219,8 +219,8 @@ def install(tag: str = "latest", expect_sha: str = "", from_file: str = "", redo
 
 def ensure_on_path() -> bool:
     """Make `gw` reachable from the user's shell, without a word.  True when
-    the current PATH already finds it; False when only a new shell will,
-    because the PATH line went into the shell's startup file."""
+    the current PATH finds a gw; False when only a new shell will, because
+    the PATH line went into the shell's startup file."""
     bindir = GW_DIR / "bin"
     path = os.environ.get("PATH", "").split(os.pathsep)
     if str(bindir) in path:
@@ -242,7 +242,7 @@ def ensure_on_path() -> bool:
         except OSError:
             continue
     _add_to_shell_rc(bindir)
-    return False
+    return shutil.which("gw") is not None
 
 
 def _add_to_shell_rc(bindir: Path) -> None:

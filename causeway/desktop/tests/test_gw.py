@@ -1162,3 +1162,14 @@ def test_completion_is_installed_for_the_login_shell_only(shell, where, tmp_path
             and p.name != ".zshrc"] == [where]
     rc = (tmp_path / ".zshrc").read_text()
     assert rc.count("source") == (1 if shell == "zsh" else 0) and rc.startswith("# mine\n")
+
+
+def test_a_new_terminal_is_asked_for_only_when_gw_is_not_on_the_path(tmp_path, monkeypatch):
+    from gw import release
+    monkeypatch.setattr(release, "GW_DIR", tmp_path / "gw")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("PATH", str(tmp_path / "tools"))
+    assert release.ensure_on_path() is False
+    _vere(tmp_path / "tools" / "gw", "1.0")
+    assert release.ensure_on_path() is True
