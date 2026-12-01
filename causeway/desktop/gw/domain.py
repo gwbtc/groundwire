@@ -36,13 +36,13 @@ def ensure_port80(http_port: int) -> None:
     if http_port == 80:
         return
     if os.geteuid() != 0 or not shutil.which("iptables"):
-        raise GwError(f"port 80 does not reach this ship, which is on port {http_port}")
+        raise GwError(f"port 80 does not reach this comet, which is on port {http_port}")
     rule = ["-p", "tcp", "--dport", "80", "-j", "REDIRECT", "--to-ports", str(http_port)]
     check = subprocess.run(["iptables", "-t", "nat", "-C", "PREROUTING"] + rule, capture_output=True)
     if check.returncode != 0:
         r = subprocess.run(["iptables", "-t", "nat", "-A", "PREROUTING"] + rule, capture_output=True)
         if r.returncode != 0:
-            raise GwError(f"port 80 does not reach this ship, which is on port {http_port}")
+            raise GwError(f"port 80 does not reach this comet, which is on port {http_port}")
         info(f"port 80: forwarded to {http_port}")
     if not shutil.which("netfilter-persistent") and shutil.which("apt-get"):
         subprocess.run(["apt-get", "install", "-y", "-q", "iptables-persistent"],
@@ -56,8 +56,8 @@ def ensure_port80(http_port: int) -> None:
 def ensure_dns_desk(ship: Ship) -> None:
     if not ship.has_desk("dns"):
         if not ship.cfg.sponsor:
-            raise GwError("this ship has no %dns desk, and no sponsor to install it from")
-        info(f"%dns is not on this ship; installing it from {ship.cfg.sponsor}")
+            raise GwError("this comet has no %dns desk, and no sponsor to install it from")
+        info(f"%dns is not on this comet; installing it from {ship.cfg.sponsor}")
         try:
             ship.poke("hood", "kiln-install", f"!>([%dns {ship.cfg.sponsor} %dns])", timeout=600)
         except Exception as e:

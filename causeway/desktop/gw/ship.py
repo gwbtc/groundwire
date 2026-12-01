@@ -333,7 +333,7 @@ class Ship:
                 raise GwError("vere refused the feed: 'dawn: invalid private keys'. The feed must be "
                               f"the @uw (0w...) Causeway finalized. See {self.log}")
             if "bind: address already in use" in tail:
-                raise GwError(f"another process holds this ship's UDP port. See {self.log}")
+                raise GwError(f"another process holds this comet's UDP port. See {self.log}")
             if waited > 20 and not self.running():
                 raise GwError("gw-vere exited during boot. The last lines of "
                               f"{self.log}:\n" + "\n".join(self._log_tail(15).splitlines()[-15:]))
@@ -341,7 +341,7 @@ class Ship:
                 on_tick(waited)
             time.sleep(5)
             waited += 5
-        raise GwError(f"the ship did not come up within {limit // 60} minutes. See {self.log}")
+        raise GwError(f"the comet did not come up within {limit // 60} minutes. See {self.log}")
 
     def _log_tail(self, lines: int) -> str:
         try:

@@ -32,12 +32,12 @@ def _ships(running: bool) -> list[str]:
 
 
 def _any_ship(who: str | None) -> Ship:
-    return Ship(pick_ship(who, list_ships, "no ships here; mint one with `gw mint`"))
+    return Ship(pick_ship(who, list_ships, "no comets here; mint one with `gw mint`"))
 
 
 def _running_ship(who: str | None) -> Ship:
     """A ship to stop or ask something of.  One that is named need not run."""
-    return Ship(pick_ship(who, lambda: _ships(running=True), "no ship is running"))
+    return Ship(pick_ship(who, lambda: _ships(running=True), "no comet is running"))
 
 
 def _up_ship(who: str | None) -> Ship:
@@ -52,7 +52,7 @@ def _startable() -> list[str]:
 
 
 def _ship_to_start(args) -> Ship:
-    none = "every ship is running" if list_ships() else "no ships here; mint one with `gw mint`"
+    none = "every comet is running" if list_ships() else "no comets here; mint one with `gw mint`"
     # a feed from elsewhere boots a ship nothing here knows
     if args.comet and args.feed_file:
         try:
@@ -183,10 +183,10 @@ def cmd_start(args) -> int:
         cfg.read_proof(proof or {})
         _set_from_args(cfg, args)
         _keep_proof(cfg, args.proof)
-        return first_boot(cfg, feed, proof, wait=not args.no_wait, pill=args.pill,
+        return first_boot(cfg, feed, proof, wait=not args.dont_wait, pill=args.pill,
                           gateway=args.gateway, vps=args.vps)
     _set_from_args(cfg, args)
-    return _start_pier(ship, wait=not args.no_wait, vps=args.vps, detached=args.detached)
+    return _start_pier(ship, wait=not args.dont_wait, vps=args.vps, detached=args.detached)
 
 
 def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = False) -> int:
@@ -529,9 +529,9 @@ def _copy(text: str) -> bool:
     return False
 
 
-# -------------------------------------------------------------------- ships --
+# ------------------------------------------------------------------- comets --
 
-def cmd_ships(args) -> int:
+def cmd_comets(args) -> int:
     rows = []
     for name in list_ships():
         cfg = ShipConfig.load(name)
@@ -542,7 +542,7 @@ def cmd_ships(args) -> int:
                      f"https://{dom}" if dom else ""])
     rows += [[name, "not booted", "", ""] for name in minted_ships()]
     if not rows:
-        info("no ships here; mint one with `gw mint`")
+        info("no comets here; mint one with `gw mint`")
     widths = [max(len(row[i]) for row in rows) for i in range(4)] if rows else []
     for row in rows:
         print("  ".join(col.ljust(w) for col, w in zip(row, widths)).rstrip())
@@ -557,7 +557,7 @@ def cmd_version(args) -> int:
 # ---------------------------------------------------------------------- ctl --
 
 def cmd_ctl(args) -> int:
-    ship = _up_ship(args.ship)
+    ship = _up_ship(args.comet)
     try:
         if args.ctl_cmd == "our":
             print(ship.our())
@@ -623,7 +623,7 @@ def cmd_update(args) -> int:
     behind = [s for s in (Ship(ShipConfig.load(n)) for n in list_ships())
               if s.cfg.path.exists() and not s.has_vere(vere)]
     if behind:
-        info("To move a ship to it:")
+        info("To move a comet to it:")
         for s in behind:
             info(f"  gw update {s.name}")
     return 0
@@ -655,7 +655,7 @@ def _move_to(ship: Ship, vere: Path, tag: str) -> None:
 def cmd_invite(args) -> int:
     _need_release()
     if args.invite_cmd == "create":
-        cmd = ["invite", "create"] + (["--no-wait"] if args.no_wait else [])
+        cmd = ["invite", "create"] + (["--no-wait"] if args.dont_wait else [])
     else:
         cmd = ["invite", "show", args.code]
     return cmd_causeway("causeway", cmd)

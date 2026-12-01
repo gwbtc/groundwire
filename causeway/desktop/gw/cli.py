@@ -1,7 +1,7 @@
 """``gw``: one command for a Groundwire comet.
 
 Every subcommand does its job and exits.  Nothing here stays running: the
-operating system keeps the ship running (see service.py).
+operating system keeps the comet running (see service.py).
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
 
 
 class LogWindow:
-    """The last few lines of the ship's log, redrawn in place under the
+    """The last few lines of the comet's log, redrawn in place under the
     cursor while a slow step runs, and erased when it ends.  Nothing else
     may print while the window is open.  Without a terminal it shows
     nothing."""
@@ -88,7 +88,7 @@ class LogWindow:
             sys.stdout.write("\033[J")
             sys.stdout.flush()
 
-    # read what the ship appends, a fifth of a second at a time
+    # read what the comet appends, a fifth of a second at a time
     def _follow(self) -> None:
         try:
             pos = 0 if self.from_start else self.path.stat().st_size
@@ -136,7 +136,7 @@ def die(msg: str, code: int = 1) -> "NoReturn":  # noqa: F821
 
 
 # commands that work but are not listed: for the installer, agents and us
-HIDDEN = ("install", "ctl", "causeway", "causeway-tui")
+HIDDEN = ("install", "ctl", "causeway", "causeway-tui", "ships")
 GAP = 2
 
 
@@ -214,7 +214,7 @@ def build_parser() -> Parser:
     def command(name: str, text: str, ship: bool = False, detail: str = "") -> Parser:
         s = sub.add_parser(name, text=text, detail=detail)
         if ship:
-            s.add_argument("comet", nargs="?", metavar="<ship>")
+            s.add_argument("comet", nargs="?", metavar="<comet>")
         return s
 
     def json_flag(s: Parser) -> None:
@@ -232,71 +232,74 @@ def build_parser() -> Parser:
     s.add_argument("--redownload", action="store_true", help="install the release again even if it is installed")
 
     s = command("mint", "mint a groundwire id", detail="gw start boots it")
-    s.add_argument("--invite", default="", metavar="<code>", help="spend a prepaid invite")
+    s.add_argument("--invite", default="", metavar="<code>", help="redeem an invite code")
     s.add_argument("--sponsor", default="", metavar="<id>", help="the sponsor to commit to")
-    s.add_argument("--fief", default="", metavar="<ip:port>", help="commit a static endpoint (pins the udp port)")
-    s.add_argument("--prefix", default="", metavar="<letters>",
-                   help="vanity: start the name with these 3 or 6 letters; 3 take about 256 tries (minutes), "
-                        "6 take 65,536")
-    s.add_argument("--candidates", type=int, default=1, metavar="<n>",
-                   help="vanity: mine n names and pick one; each takes as long as an ordinary mint")
-    s.add_argument("--pick", type=int, default=0, metavar="<i>",
-                   help="with --candidates, take the i-th name without asking")
+    s.add_argument("--fief", default="", metavar="<ip:port>", help="commit to an ip address and port")
+    # s.add_argument("--prefix", default="", metavar="<letters>",
+    #                help="vanity: start the name with these 3 or 6 letters; 3 take about 256 tries (minutes), "
+    #                     "6 take 65,536")
+    # s.add_argument("--candidates", type=int, default=1, metavar="<n>",
+    #                help="vanity: mine n names and pick one; each takes as long as an ordinary mint")
+    # s.add_argument("--pick", type=int, default=0, metavar="<i>",
+    #                help="with --candidates, take the i-th name without asking")
     s.add_argument("--headless", action="store_true", help="prompts instead of the full-screen interface")
     s.add_argument("--assume-saved", action="store_true", help="skip the seed phrase read-back (scripted runs)")
     s.add_argument("--phrase-file", default="", metavar="<path>",
                    help="also write the seed phrase to this 0600 file (unattended runs)")
     s.add_argument("--resume", action="store_true", help="a mint died after funding: re-enter its phrase")
     s.add_argument("--skip-attestation", action="store_true",
-                   help="for testing: no funding and no spawn transaction")
+                   help="for testing: no funding, no spawn transaction")
     release_flags(s, "", "release to install first (default: what is installed)")
 
-    s = command("start", "start a ship", ship=True, detail="boots an id you have minted, the first time")
+    s = command("start", "start a comet", ship=True, detail="boots a comet for the first time")
     s.add_argument("--feed-file", default="", metavar="<path>",
-                   help="first boot: the feed to boot (default: the mint's)")
-    s.add_argument("--proof", default="", metavar="<path>", help="first boot: the spawn proof (default: the mint's)")
+                   help="the feed file to boot (default: the mint's)")
+    s.add_argument("--proof", default="", metavar="<path>", help="first boot: the spawn commitment (default: the mint's)")
     s.add_argument("--port", type=int, default=0, metavar="<n>",
                    help="http port (default: 8080, or the next free one)")
     s.add_argument("--ames-port", type=int, default=0, metavar="<n>", help="udp port (default: vere picks)")
     s.add_argument("--loom", type=int, default=0, metavar="<n>", help="size of the loom, as a power of two")
     s.add_argument("--gateway", default="", metavar="<url>", help="first boot: the gateway to boot through")
     s.add_argument("--pill", default="", metavar="<path>", help="first boot: the pill to boot (default: the release's)")
-    s.add_argument("--vps", action="store_true", help="public server: get a groundwire.me url and certificate")
-    s.add_argument("--no-wait", action="store_true", help="do not watch the sync")
+    s.add_argument("--vps", action="store_true", help="get a groundwire.me url and certificate for your vps")
+    s.add_argument("--dont-wait", action="store_true", help="do not watch the sync")
+    s.add_argument("--no-wait", dest="dont_wait", action="store_true", help=argparse.SUPPRESS)      # its old name
     s.add_argument("--detached", action="store_true",
                    help="a plain background process that does not restart by itself")
 
-    command("stop", "stop a ship", ship=True)
-    command("restart", "stop a ship and start it again", ship=True)
-    command("ships", "list your ships")
+    command("stop", "stop a comet", ship=True)
+    command("restart", "stop a comet and start it again", ship=True)
+    command("comets", "list your comets")
+    command("ships", "list your comets").set_defaults(cmd="comets")         # its old name
 
-    s = command("status", "how a ship is doing", ship=True)
-    s.add_argument("--watch", action="store_true", help="keep printing until the ship has synced with bitcoin")
+    s = command("status", "how a comet is doing", ship=True)
+    s.add_argument("--watch", action="store_true", help="keep printing until the comet has synced with bitcoin")
     json_flag(s)
 
-    s = command("code", "copy a ship's web login code", ship=True, detail="prints it where there is no clipboard")
+    s = command("code", "copy a comet's web login code", ship=True, detail="prints the code if there is no clipboard")
     json_flag(s)
 
-    command("url", "get a groundwire.me url for a ship", ship=True,
-            detail="and a certificate for it; the id must be verified on chain and the ship reachable on port 80")
+    command("url", "get a groundwire.me url for your comet", ship=True,
+            detail="the id must be verified onchain and the comet reachable on http port 80")
 
-    s = command("invite", "pay for someone else's id")
+    s = command("invite", "get a friend their own groundwire id and bitcoin")
     isub = s.add_subparsers(dest="invite_cmd", metavar="<verb>", parser_class=Parser)
-    i = isub.add_parser("create", text="print a funding address and an invite code, and wait for the sats")
-    i.add_argument("--no-wait", action="store_true", help="do not wait for the sats")
+    i = isub.add_parser("create", text="prints a funding address and an invite code, watches for funding")
+    i.add_argument("--dont-wait", action="store_true", help="does not watch for the sats")
+    i.add_argument("--no-wait", dest="dont_wait", action="store_true", help=argparse.SUPPRESS)      # its old name
     i = isub.add_parser("show", text="what an invite code holds")
     i.add_argument("code", metavar="<code>")
 
     s = command("update", "update groundwire", ship=True,
-                detail="name a ship to move it to the new release too, restarting it if it is running; "
-                       "every other ship stays as it is")
+                detail="name a comet to move it to the new release too, restart if it's running")
     release_flags(s, "latest", "release to move to (default: the newest promoted one)")
     s.add_argument("--from-file", default="", metavar="<path>", help="install this tarball, download nothing")
 
     command("version", "print the installed release")
 
-    s = command("ctl", "talk to a ship over its control socket")
-    s.add_argument("-s", "--ship", default="", metavar="<ship>", help="which ship")
+    s = command("ctl", "talk to a comet over its control socket")
+    s.add_argument("-s", "--comet", default="", metavar="<comet>", help="which comet")
+    s.add_argument("--ship", dest="comet", default="", help=argparse.SUPPRESS)      # its old name
     json_flag(s)
     cs = s.add_subparsers(dest="ctl_cmd", metavar="<verb>", parser_class=Parser)
     c = cs.add_parser("scry", text="gall peek, e.g. gw ctl scry bitcoin-client /is-synced")
@@ -308,7 +311,7 @@ def build_parser() -> Parser:
     c.add_argument("vase", metavar="<hoon>")
     c = cs.add_parser("eval", text="run a strand body; `our` and `now` are bound")
     c.add_argument("hoon", metavar="<hoon>")
-    cs.add_parser("our", text="who the ship is")
+    cs.add_parser("our", text="who the comet is")
 
     s = command("causeway", "run causeway's own command line")
     s.add_argument("args", nargs=argparse.REMAINDER, metavar="<args>")

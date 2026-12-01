@@ -105,7 +105,7 @@ def _shell_desks(ctx: Context) -> ShipWeb:
     Wallet) synced.  Raises when it is not there yet."""
     web = ctx.shipweb()
     if web is None:
-        raise RuntimeError("no web login to the ship yet")
+        raise RuntimeError("no web login to the comet yet")
     forge = ""
     for _ in range(30):
         forge = web.forge_root()
@@ -154,7 +154,7 @@ def wallet_sweep(ctx: Context) -> str | None:
                        capture_output=True, text=True, timeout=600)
     tail = (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
     if r.returncode == 0 and not key.exists():
-        return f"wallet: leftover sats moved to the ship's Wallet ({addr})"
+        return f"wallet: leftover sats moved to the comet's Wallet ({addr})"
     raise RuntimeError(f"the sats did not move this time: {tail[0]}")
 
 
@@ -203,7 +203,7 @@ def armillary(ctx: Context) -> str | None:
     for _ in range(18):
         st, _ = web.get("/apps/armillary")
         if st == 200:
-            return "armillary: on the ship at /apps/armillary"
+            return "armillary: on the comet at /apps/armillary"
         time.sleep(10)
     return "armillary: installed and granted; /apps/armillary does not answer yet"
 

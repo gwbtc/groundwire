@@ -183,7 +183,7 @@ def test_the_start_of_a_name_is_enough_when_it_fits_one_ship(root):
         layout.find_ship("losref")
     assert str(e.value).splitlines()[1:] == [COMET, new]
     assert layout.find_ship("losref-m") == new and layout.find_ship(COMET) == COMET
-    with pytest.raises(layout.GwError, match="no ship called"):
+    with pytest.raises(layout.GwError, match="no comet called"):
         layout.find_ship("losref", whole=True)
 
 
@@ -249,10 +249,10 @@ def test_each_command_picks_from_the_ships_it_can_act_on(root, monkeypatch):
     up.add(OTHER)
     assert start() == new
     layout.boot_feed(new).unlink()
-    with pytest.raises(layout.GwError, match="every ship is running"):
+    with pytest.raises(layout.GwError, match="every comet is running"):
         start()
     up.clear()
-    with pytest.raises(layout.GwError, match="no ship is running"):
+    with pytest.raises(layout.GwError, match="no comet is running"):
         commands._running_ship(None)
 
 
@@ -273,7 +273,7 @@ def test_start_boots_a_finished_mint(booting):
     layout.boot_feed(new).write_text("0w123\n")
     proof = {"block_height": 900000, "snapshot": {"sponsor": None, "fief": None}}
     (layout.mint_dir() / f"{new}-spawn.proof.json").write_text(json.dumps(proof))
-    assert cli.main(["start"]) == cli.main(["start", "~" + new, "--port", "9000", "--no-wait", "--vps"]) == 0
+    assert cli.main(["start"]) == cli.main(["start", "~" + new, "--port", "9000", "--dont-wait", "--vps"]) == 0
     for cfg, feed, got, _ in booting:
         assert (cfg.name, feed, got, cfg.verified, cfg.sponsor) == (new, "0w123", proof, True, "")
     assert booting[1][0].http_port == 9000 and booting[1][3]["vps"] and not booting[1][3]["wait"]
@@ -559,7 +559,7 @@ def test_restart_stops_and_starts_the_same_ship(managed, capsys):
     assert cli.main(["stop", "~" + OTHER]) == 0 and cli.main(["stop"]) == 0 and up == set()
     with pytest.raises(SystemExit):
         cli.main(["stop"])
-    assert "no ship is running" in capsys.readouterr().err
+    assert "no comet is running" in capsys.readouterr().err
 
 
 def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
@@ -598,14 +598,14 @@ def test_a_ship_that_never_booted_cannot_be_stopped(managed):
     assert did == []
 
 
-def test_ships_lists_every_ship_on_a_line(managed, monkeypatch, capsys):
+def test_comets_lists_every_comet_on_a_line(managed, monkeypatch, capsys):
     new = "marzod-marzod-marzod-marzod"
     layout.mint_dir().mkdir()
     layout.boot_feed(new).write_text("0w0")
     layout.ShipConfig(name=COMET, http_port=8088).save()
     monkeypatch.setattr(Ship, "answers", lambda self, t: True)
     monkeypatch.setattr(Ship, "domain", lambda self, t: "x.groundwire.me")
-    assert cli.main(["ships"]) == 0
+    assert cli.main(["comets"]) == 0
     rows = [" ".join(ln.split()) for ln in capsys.readouterr().out.splitlines()]
     assert rows == [f"{COMET} running port 8088 https://x.groundwire.me", f"{OTHER} stopped port 8080",
                     f"{new} not booted"]
@@ -666,7 +666,7 @@ def test_url_stops_at_the_first_thing_in_the_way(managed, monkeypatch, capsys):
     with pytest.raises(layout.GwError, match=f"gw start {COMET}"):
         domain.ensure_domain(Ship(layout.ShipConfig.load(COMET)))
     up.add(COMET)
-    assert url() == "port 80 does not reach this ship, which is on port 8088" and did == []
+    assert url() == "port 80 does not reach this comet, which is on port 8088" and did == []
     layout.ShipConfig(name=COMET, http_port=80, verified=True).save()
     assert "%dns is not running" in url() and did == ["domain", "desk"]
     state["agent"] = True
@@ -690,7 +690,7 @@ def test_start_vps_says_why_there_is_no_url_and_goes_on(root, monkeypatch, capsy
     monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
     monkeypatch.setattr(commands.release, "ensure_on_path", lambda: True)
     assert commands._after_start(ship, proof=None, first_boot=False, wait=False, vps=True) == 0
-    assert capsys.readouterr().err.splitlines() == ["! port 80 does not reach this ship, which is on port 8088"]
+    assert capsys.readouterr().err.splitlines() == ["! port 80 does not reach this comet, which is on port 8088"]
 
 
 # ---------------------------------------------------------------- populate --
@@ -737,13 +737,13 @@ def test_chorus_mcp_waits_on_gall_then_imports(tmp_path, monkeypatch):
 # --------------------------------------------------------------------- cli --
 
 @pytest.mark.parametrize("argv", [
-    ["install"], ["mint", "--invite", "x", "--prefix", "los", "--candidates", "3", "--pick", "2"],
+    ["install"], ["mint", "--invite", "x", "--sponsor", "y", "--resume"],
     ["start", "~sampel", "--feed-file", "f"], ["stop", "~sampel"], ["status", "--watch"],
     ["code"], ["ctl", "-s", "~sampel", "scry", "bitcoin-client", "/is-synced"],
     ["ctl", "poke", "hood", "helm-hi", "!>(~)"], ["url"],
     ["update", "--version", "groundwire-alpha-2026.11.5"],
     ["install", "--prerelease"], ["update", "--prerelease"], ["mint", "--prerelease"],
-    ["invite", "create"], ["invite", "show", "01ab"], ["ships"], ["version"],
+    ["invite", "create"], ["invite", "show", "01ab"], ["comets"], ["version"],
 ])
 def test_every_subcommand_parses(argv):
     args = cli.build_parser().parse_args(argv)
@@ -755,6 +755,40 @@ def _parsers(p):
     cmds = p._commands()
     for sub in cmds.choices.values() if cmds else ():
         yield from _parsers(sub)
+
+
+def test_ctl_takes_the_comet_to_talk_to(monkeypatch):
+    from gw import commands
+    asked = []
+
+    def up_ship(who):
+        asked.append(who)
+        raise layout.GwError("not running")
+    monkeypatch.setattr(commands, "_up_ship", up_ship)
+    for flag in ("-s", "--comet"):
+        with pytest.raises(SystemExit):
+            cli.main(["ctl", flag, COMET, "our"])
+    assert asked == [COMET, COMET]
+
+
+def test_invite_create_hands_dont_wait_to_causeway(monkeypatch):
+    from gw import commands
+    ran = []
+    monkeypatch.setattr(commands, "_need_release", lambda: None)
+    monkeypatch.setattr(commands, "cmd_causeway", lambda which, rest: ran.append(rest) or 0)
+    assert cli.main(["invite", "create"]) == cli.main(["invite", "create", "--dont-wait"]) == 0
+    assert ran == [["invite", "create"], ["invite", "create", "--no-wait"]]
+
+
+def test_old_names_still_work_but_are_not_listed():
+    top = cli.build_parser()
+    for argv, dest, value in ((["ships"], "cmd", "comets"), (["start", "--no-wait"], "dont_wait", True),
+                              (["start"], "dont_wait", False), (["invite", "create", "--no-wait"], "dont_wait", True),
+                              (["ctl", "--ship", "x", "our"], "comet", "x"), (["ctl", "-s", "x", "our"], "comet", "x")):
+        assert getattr(top.parse_args(argv), dest) == value, argv
+    for p in _parsers(top):
+        for old in ("--no-wait", "--ship", "  ships"):
+            assert old not in p.format_help(), p.prog
 
 
 def test_help_is_plain():
@@ -922,7 +956,7 @@ def _boot_sh(tmp_path, *argv, minted=COMET):
 def test_boot_sh_mint_splits_its_flags(tmp_path):
     for ran in _boot_sh(tmp_path, "--mint", "--invite", "x", "--port", "9000", "--vps", "--fief", "1.2.3.4:5",
                         "--no-wait"):
-        assert ran == ["mint --invite x --fief 1.2.3.4:5", f"start {COMET} --port 9000 --vps --no-wait"]
+        assert ran == ["mint --invite x --fief 1.2.3.4:5", f"start {COMET} --port 9000 --vps --dont-wait"]
     for ran in _boot_sh(tmp_path, "--mint"):
         assert ran == ["mint", f"start {COMET}"]
     for ran in _boot_sh(tmp_path, "--mint", minted=""):     # an older gw boots what it mints
@@ -991,10 +1025,9 @@ def test_a_mint_ends_after_finalize(minting, monkeypatch, capsys):
     assert _minted() == new and f"gw start {new}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("argv, tui", [([], True), (["--sponsor", "x"], True), (["--prefix", "los"], False),
-                                       (["--candidates", "3"], False), (["--pick", "2"], False),
-                                       (["--invite", "x"], False), (["--headless"], False)])
-def test_a_vanity_flag_skips_the_interface(argv, tui, monkeypatch):
+@pytest.mark.parametrize("argv, tui", [([], True), (["--sponsor", "x"], True), (["--invite", "x"], False),
+                                       (["--headless"], False), (["--resume"], False)])
+def test_a_prompt_flag_skips_the_interface(argv, tui, monkeypatch):
     from gw import mint
     monkeypatch.setattr(mint, "_tty", lambda: True)
     assert mint._wants_tui(cli.build_parser().parse_args(["mint", *argv])) == tui

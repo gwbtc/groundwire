@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
     --vps)                 start+=(--vps); shift ;;
     --headless)            mint+=(--headless); shift ;;
     --resume)              mint+=(--resume); shift ;;
-    --no-wait|--detach)    start+=(--no-wait); shift ;;
+    --no-wait|--detach)    start+=(--dont-wait); shift ;;
     --status)              mode="status"; shift ;;
     --code)                mode="code"; shift ;;
     --stop)                mode="stop"; shift ;;

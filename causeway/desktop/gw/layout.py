@@ -352,7 +352,7 @@ def find_ship(who: str, whole: bool = False) -> str:
             return found[0]
         if found:
             raise GwError("say which:\n" + "\n".join(found))
-    raise GwError(f"no ship called {name}; `gw ships` lists the ones here")
+    raise GwError(f"no comet called {name}; `gw comets` lists the ones here")
 
 
 def pick_ship(who: str | None, candidates: Callable[[], list[str]], none: str) -> ShipConfig:

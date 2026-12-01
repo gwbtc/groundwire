@@ -75,9 +75,8 @@ def mint(args) -> int:
 
 
 def _wants_tui(args) -> bool:
-    """The interface cannot take the vanity flags, so any of them means prompts."""
-    prompts = (args.headless or args.invite or args.resume or args.assume_saved or args.phrase_file
-               or args.prefix or args.candidates > 1 or args.pick)
+    """The interface cannot take these flags, so any of them means prompts."""
+    prompts = (args.headless or args.invite or args.resume or args.assume_saved or args.phrase_file)
     return _tty() and not prompts
 
 
@@ -134,12 +133,6 @@ def _spawn(args, md: Path, raw: Path) -> Path:
         cmd += ["--assume-saved"]
     if args.phrase_file:
         cmd += ["--phrase-file", args.phrase_file]
-    if args.prefix:
-        cmd += ["--prefix", args.prefix]
-    if args.candidates and args.candidates > 1:
-        cmd += ["--candidates", str(args.candidates)]
-        if args.pick:
-            cmd += ["--pick", str(args.pick)]
     r = subprocess.run(cmd, stdin=None if _tty() else subprocess.DEVNULL)
     if r.returncode != 0:
         raise GwError("causeway spawn failed or was cancelled")
