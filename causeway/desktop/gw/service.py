@@ -58,7 +58,7 @@ def install(ship: Ship) -> str:
     """Write (or rewrite) the unit for this ship's current settings.  Returns the kind."""
     k = kind()
     argv = ship.restart_argv()
-    ship.log.parent.mkdir(parents=True, exist_ok=True)
+    ship.settle()
     if k == "systemd":
         p = _unit_path(ship)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -67,11 +67,12 @@ def install(ship: Ship) -> str:
 Description=Groundwire ship {ship.cfg.patp}
 After=network-online.target
 Wants=network-online.target
+ConditionPathExists={ship.pier}/.urb
 
 [Service]
 Type=simple
 WorkingDirectory={ship.pier.parent}
-ExecStartPre=/bin/rm -f {ship.pier}/.vere.lock
+ExecStartPre=/bin/rm -f {_sq(str(ship.pier / '.vere.lock'))}
 ExecStart={exec_line}
 Restart=always
 RestartSec=10
@@ -95,8 +96,9 @@ WantedBy={"multi-user.target" if os.geteuid() == 0 else "default.target"}
             "Label": f"me.groundwire.{ship.name}",
             "ProgramArguments": argv,
             "WorkingDirectory": str(ship.pier.parent),
-            "RunAtLoad": True,
-            "KeepAlive": True,
+            # only while the pier is there: a deleted ship must not be
+            # restarted forever
+            "KeepAlive": {"PathState": {str(ship.pier / ".urb"): True}},
             "StandardOutPath": str(ship.log),
             "StandardErrorPath": str(ship.log),
             "ExitTimeOut": 90,
@@ -147,6 +149,12 @@ def forget(ship: Ship) -> None:
         _plist_path(ship).unlink(missing_ok=True)
 
 
+def restarts(ship: Ship) -> bool:
+    """Whether the ship comes back by itself after a crash or a reboot."""
+    k = kind()
+    return (k == "systemd" and _unit_path(ship).exists()) or (k == "launchd" and _plist_path(ship).exists())
+
+
 def state(ship: Ship) -> str:
     k = kind()
     if k == "systemd" and _unit_path(ship).exists():
@@ -162,4 +170,4 @@ def _sq(s: str) -> str:
     return s if all(c.isalnum() or c in "-_./:=~" for c in s) else '"' + s.replace('"', '\\"') + '"'
 
 
-__all__ = ["kind", "install", "start", "stop", "forget", "state", "unit_name", "GW_DIR"]
+__all__ = ["kind", "install", "start", "stop", "forget", "restarts", "state", "unit_name", "GW_DIR"]

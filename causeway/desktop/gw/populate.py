@@ -2,8 +2,8 @@
 
 Each step has a name, a check and an apply, and prints one line.  Steps
 run in order on every start; a step that has succeeded once leaves a
-marker beside the pier and is skipped from then on (delete the marker to
-re-run it).  ``gw populate`` re-runs them by hand; ``--only`` picks some.
+marker in the pier and is skipped from then on (delete the marker to
+re-run it).
 
 Where the step list grows (#174 node defaults, #134 per-app onboarding,
 #133 per-agent setup), it grows here.
@@ -17,9 +17,9 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .cli import good, info, warn
-from .layout import GwError, self_argv, var_dir
-from .ship import GoofError, Ship, hoon_hex
+from .cli import info, warn
+from .layout import self_argv, spawn_proof
+from .ship import Ship, hoon_hex
 from .web import ShipWeb
 
 HI_SHIPS = ("~tyr", "~daplyd")
@@ -39,7 +39,7 @@ class Context:
     web: ShipWeb | None = None
 
     def sponsor_pass_hex(self) -> str:
-        p = self.proof or _load_proof(self.ship)
+        p = self.proof or spawn_proof(self.ship.name)
         v = (p or {}).get("sponsor_pass_hex", "") or ""
         return v[2:] if v.startswith("0x") else v
 
@@ -48,14 +48,6 @@ class Context:
             w = ShipWeb(self.ship)
             self.web = w if w.login() else None
         return self.web
-
-
-def _load_proof(ship: Ship) -> dict | None:
-    p = var_dir() / f"{ship.name}.proof.json"
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return None
 
 
 @dataclass
@@ -113,7 +105,7 @@ def _shell_desks(ctx: Context) -> ShipWeb:
     Wallet) synced.  Raises when it is not there yet."""
     web = ctx.shipweb()
     if web is None:
-        raise RuntimeError("no web login to the ship yet")
+        raise RuntimeError("no web login to the comet yet")
     forge = ""
     for _ in range(30):
         forge = web.forge_root()
@@ -140,8 +132,12 @@ def _shell_desks(ctx: Context) -> ShipWeb:
     raise RuntimeError("the hatchery has not synced in ten minutes")
 
 
+def _change_key(ctx: Context):
+    return ctx.ship.cfg.mint_dir / f"{ctx.ship.cfg.patp.lstrip('~')}-change.key.json"
+
+
 def wallet_sweep(ctx: Context) -> str | None:
-    key = var_dir() / "mint" / f"{ctx.ship.name}-change.key.json"
+    key = _change_key(ctx)
     if not key.exists() or key.stat().st_size == 0:
         return None                              # nothing to move: not a mint, or done
     web = _shell_desks(ctx)
@@ -158,13 +154,11 @@ def wallet_sweep(ctx: Context) -> str | None:
                        capture_output=True, text=True, timeout=600)
     tail = (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
     if r.returncode == 0 and not key.exists():
-        return f"wallet: leftover sats moved to the ship's Wallet ({addr})"
+        return f"wallet: leftover sats moved to the comet's Wallet ({addr})"
     raise RuntimeError(f"the sats did not move this time: {tail[0]}")
 
 
 def armillary(ctx: Context) -> str | None:
-    if not ctx.ship.cfg.armillary:
-        return None
     web = _shell_desks(ctx)
     forge = web.forge_root()
     res = web.grub_tool("forge_create_repo",
@@ -209,7 +203,7 @@ def armillary(ctx: Context) -> str | None:
     for _ in range(18):
         st, _ = web.get("/apps/armillary")
         if st == 200:
-            return "armillary: on the ship at /apps/armillary"
+            return "armillary: on the comet at /apps/armillary"
         time.sleep(10)
     return "armillary: installed and granted; /apps/armillary does not answer yet"
 
@@ -247,7 +241,7 @@ def chorus_mcp(ctx: Context) -> str:
 
 
 def _no_change_key(ctx: Context) -> bool:
-    key = var_dir() / "mint" / f"{ctx.ship.name}-change.key.json"
+    key = _change_key(ctx)
     return not key.exists() or key.stat().st_size == 0
 
 
@@ -258,12 +252,16 @@ STEPS: list[Step] = [
     Step("nostr-relay", "nostrill", nostr_relay),
     Step("gw-group", "groups", gw_group),
     Step("wallet-sweep", "gw-btc", wallet_sweep, once=False, skip=_no_change_key),
-    Step("armillary", "gw-btc", armillary, skip=lambda ctx: not ctx.ship.cfg.armillary),
+    Step("armillary", "gw-btc", armillary),
     Step("chorus-mcp", "mcp-server", chorus_mcp),
 ]
 
 
-def run(ctx: Context, only: set[str] | None = None) -> None:
+def run(ctx: Context, only: set[str] | None = None, log: Callable[[str], None] | None = None) -> None:
+    """Run the steps.  Each prints one line; with *log*, the lines go there
+    instead (the mint keeps them out of the terminal)."""
+    say = log or info
+    fail = log or warn
     for s in STEPS:
         if only and s.name not in only:
             continue
@@ -275,17 +273,14 @@ def run(ctx: Context, only: set[str] | None = None) -> None:
         if s.skip and s.skip(ctx):
             continue
         if not ctx.ship.wait_agent(s.agent, tries=18, every=10):
-            warn(f"{s.name}: %{s.agent} is not running after 3 minutes; next start")
+            fail(f"{s.name}: %{s.agent} is not running after 3 minutes; next start")
             continue
         try:
             line = s.apply(ctx)
-        except GoofError as e:
-            warn(f"{s.name}: {e}; next start")
-            continue
         except Exception as e:                       # noqa: BLE001 - every step is optional
-            warn(f"{s.name}: {e}; next start")
+            fail(f"{s.name}: {e}; next start")
             continue
         if line:
-            info(line)
+            say(line)
         if s.once:
-            marker.touch()
+            ctx.ship.mark(s.name)

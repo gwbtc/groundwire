@@ -1,30 +1,27 @@
-"""From nothing to a running, verifiable confidential comet.
+"""From nothing to a verifiable confidential comet, ready to boot.
 
 The order is forced by the protocol: install the release (Causeway needs
 comet_miner from it); spawn (pick a funding UTXO, THEN mine, because the @p
 commits that outpoint); wait for the confirmation; finalize (bake the
-custody log into the feed: the first bootable feed); boot THAT feed.
+custody log into the feed: the first bootable feed).
 
-There is one boot.  The ship comes up under the service manager, gets its
-setup pokes, its peers and (on a public server) its name, and stays up.
+The mint's files are in var/mint, named for the comet.  `gw start` boots the
+feed, and the first boot moves the files into the pier.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
+import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-from . import peers, populate, service
+from . import net, nyms
 from .cli import good, info, step, warn
-from .layout import (GwError, MEMPOOL_API, ShipConfig, ensure_layout, list_ships, miner_bin,
-                     mint_dir, self_argv, validate_patp, var_dir)
-from .ship import Ship
+from .layout import GwError, MEMPOOL_API, boot_feed, ensure_layout, miner_bin, mint_dir, self_argv, validate_patp
 
 
 def _tty() -> bool:
@@ -37,67 +34,57 @@ def mint(args) -> int:
     md.mkdir(parents=True, exist_ok=True)
     os.chmod(md, 0o700)
     raw = md / "spawn.feed"
-    baked = md / "boot.feed"
 
     if args.skip_attestation:
-        name, feed = _mine_unattested(raw)
-        proof = {}
+        # nothing goes on chain; this tells the first boot what was asked for
+        try:
+            snapshot = nyms.snapshot(args.sponsor, args.fief)
+        except Exception as e:                       # noqa: BLE001
+            raise GwError(f"bad --sponsor or --fief: {e}") from e
+        name = _mine_unattested(raw)
+        shutil.copy(raw, md / f"{name}-spawn.feed")
+        if snapshot:
+            (md / f"{name}-spawn.proof.json").write_text(json.dumps({"patp": "~" + name, "snapshot": snapshot}))
+        os.replace(raw, boot_feed(name))
     else:
         proof_path = _spawn(args, md, raw)
         proof = json.loads(Path(proof_path).read_text())
         name = validate_patp(proof.get("patp", ""))
-        good(f"minted ~{name}")
-        step("Baking the custody log into the boot feed")
-        info("instant if Causeway already saw the confirmation; otherwise this waits for it.")
+        # each comet keeps its own feed: the next mint must not write over it
+        spawn_feed, baked = md / f"{name}-spawn.feed", boot_feed(name)
+        os.replace(raw, spawn_feed)
+        good("Minted your comet")
+        step("Waiting for Bitcoin to confirm your comet")
         r = subprocess.run(self_argv() + ["causeway", "finalize", str(proof_path),
-                                          "--feed-file", str(raw), "--out-feed", str(baked)],
+                                          "--feed-file", str(spawn_feed), "--out-feed", str(baked)],
                            stdin=None if _tty() else subprocess.DEVNULL)
         if r.returncode != 0 or not baked.exists() or baked.stat().st_size == 0:
             raise GwError("causeway finalize failed. Your comet is minted and on chain; nothing is lost. "
-                          f"Re-run:\n      gw causeway finalize {proof_path} --feed-file {raw} --out-feed {baked}\n"
-                          f"    then  gw start ~{name} --feed-file {baked} --proof {proof_path}")
-        good("custody log baked")
-        feed = baked.read_text().strip()
-        # keep the proof beside the pier: every start reads the sponsor's attestation from it
-        (var_dir() / f"{name}.proof.json").write_text(json.dumps(proof))
+                          f"Re-run:\n      gw causeway finalize {proof_path} --feed-file {spawn_feed} "
+                          f"--out-feed {baked}\n"
+                          f"    then  gw start {name}")
+        good("Confirmed")
 
-    cfg = ShipConfig(name=name)
-    cfg.release = _installed_tag()
-    cfg.vps = bool(args.vps)
-    cfg.armillary = not args.no_armillary
-    cfg.bitcoin = not args.no_bitcoin
-    cfg.peer_discovery = not (proof.get("peer_discovery") is False)
-    if args.sponsor:
-        cfg.sponsor = args.sponsor
-    if args.port:
-        cfg.http_port = args.port
-    if args.ames_port:
-        cfg.ames_port = args.ames_port
-    elif args.fief:
-        cfg.ames_port = int(args.fief.rsplit(":", 1)[1])
-    if args.loom:
-        cfg.loom = args.loom
-    if args.gateway:
-        cfg.gateway = args.gateway
-    cfg.created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    cfg.save()
-
-    from .commands import first_boot
-    return first_boot(cfg, feed, proof, wait=not args.no_wait)
+    # the installer and boot.sh start what was minted, and other ships may
+    # be stopped: tell them which
+    if os.environ.get("GW_MINTED"):
+        Path(os.environ["GW_MINTED"]).write_text(name + "\n")
+    info("To boot it:")
+    info(f"  gw start {name}")
+    return 0
 
 
-def _installed_tag() -> str:
-    from .layout import release_info
-    return release_info().get("tag", "")
+def _wants_tui(args) -> bool:
+    """The interface cannot take these flags, so any of them means prompts."""
+    prompts = (args.headless or args.invite or args.resume or args.assume_saved or args.phrase_file)
+    return _tty() and not prompts
 
 
 def _spawn(args, md: Path, raw: Path) -> Path:
     """Run Causeway's spawn (TUI or prompts); return the proof path."""
-    ui = "cli" if (args.headless or args.invite or args.resume or args.assume_saved
-                   or args.phrase_file or not _tty()) else "tui"
+    ui = "tui" if _wants_tui(args) else "cli"
     if ui == "tui":
-        step("Minting a confidential comet (Causeway)")
-        info("complete the spawn in the interface; gw resumes when you quit.")
+        step("Minting your comet")
         marker = md / ".mint-start"
         marker.touch()
         time.sleep(1)
@@ -117,20 +104,21 @@ def _spawn(args, md: Path, raw: Path) -> Path:
                 break
             proof = proof or cand
         if proof is None:
-            raise GwError("the interface exited without completing a spawn. Nothing was booted; "
-                          "run `gw mint` again, or `gw mint --headless` for the prompt flow.")
+            raise GwError("the interface exited without completing a spawn; run `gw mint` again, or "
+                          "`gw mint --headless` for the prompt flow.")
         if not _tx_seen(_proof_txid(proof) or ""):
+            name = proof.name.split("-spawn")[0].lstrip("~")
             raise GwError("the spawn transaction was built but the network has not seen it:\n"
-                          f"      {_proof_txid(proof)}\n    Nothing was spent and nothing was booted. If your "
+                          f"      {_proof_txid(proof)}\n    Nothing was spent. If your "
                           "wallet did broadcast it, wait a minute and finish by hand:\n"
                           f"      gw causeway finalize {proof} --feed-file {proof.with_suffix('.feed')} "
-                          f"--out-feed {raw.parent / 'boot.feed'}")
+                          f"--out-feed {boot_feed(name)}\n    then  gw start {name}")
         feedf = proof.with_suffix(".feed")
         raw.write_bytes(feedf.read_bytes())
         os.chmod(raw, 0o600)
         return proof
 
-    step("Minting a confidential comet with Causeway")
+    step("Minting your comet")
     cmd = self_argv() + ["causeway", "spawn", "generate", "--output-dir", str(md), "--out-feed", str(raw),
                          "--miner", str(miner_bin())]
     if args.invite:
@@ -145,18 +133,11 @@ def _spawn(args, md: Path, raw: Path) -> Path:
         cmd += ["--assume-saved"]
     if args.phrase_file:
         cmd += ["--phrase-file", args.phrase_file]
-    if args.prefix:
-        cmd += ["--prefix", args.prefix]
-    if args.candidates and args.candidates > 1:
-        cmd += ["--candidates", str(args.candidates)]
-        if args.pick:
-            cmd += ["--pick", str(args.pick)]
-    info("this asks you to fund an address and to write down a recovery phrase. Do not skip the phrase.")
     r = subprocess.run(cmd, stdin=None if _tty() else subprocess.DEVNULL)
     if r.returncode != 0:
         raise GwError("causeway spawn failed or was cancelled")
     if not raw.exists() or raw.stat().st_size == 0:
-        raise GwError(f"causeway spawn did not write a feed to {raw}. Nothing was booted; if the "
+        raise GwError(f"causeway spawn did not write a feed to {raw}; if the "
                       f"transaction broadcast, the proof is in {md} and `gw causeway finalize` finishes it.")
     proofs = sorted(md.glob("*-spawn.proof.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not proofs:
@@ -175,21 +156,20 @@ def _tx_seen(txid: str) -> bool:
     if not txid:
         return False
     try:
-        with urllib.request.urlopen(f"{MEMPOOL_API}/tx/{txid}/status", timeout=10) as r:
+        with net.urlopen(f"{MEMPOOL_API}/tx/{txid}/status", timeout=10) as r:
             return r.status == 200
     except Exception:
         return False
 
 
-def _mine_unattested(out: Path) -> tuple[str, str]:
+def _mine_unattested(out: Path) -> str:
     """A comet against a zeroed satpoint: the right @p shape, nothing on
     chain, no custody log.  For testing only."""
     miner = miner_bin()
     if not miner.exists():
         raise GwError(f"no comet_miner at {miner}; run `gw install` first")
-    step("Mining an unattested comet (--skip-attestation)")
-    info("no funding and no spawn transaction: this comet commits to a zeroed satpoint")
-    info("and no peer can ever verify it. For testing only. Mining takes a few minutes...")
+    step("Minting a test comet")
+    info("This takes a few minutes")
     tweak = "(can 0 (mat %gw-btc) (mat 9) (mat (jam [txid=0x0 vout=0 off=0])) ~)"
     r = subprocess.run([str(miner), "-c", "--tweak", tweak, "daplyd"], capture_output=True, text=True)
     if r.returncode != 0:
@@ -204,5 +184,5 @@ def _mine_unattested(out: Path) -> tuple[str, str]:
         raise GwError("could not read a comet and a feed out of comet_miner's output")
     with open(out, "w", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
         fh.write(feed + "\n")
-    good(f"mined {comet}")
-    return validate_patp(comet), feed
+    good("Minted")
+    return validate_patp(comet)

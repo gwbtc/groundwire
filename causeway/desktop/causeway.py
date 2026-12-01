@@ -792,7 +792,7 @@ def run_invite_create(network: str, mempool_base: str, wait: bool,
 
     print()
     print("=" * 60)
-    print("  CAUSEWAY — Invite (a prepaid comet spawn)")
+    print("  Invite (a prepaid comet spawn)")
     print("=" * 60)
     print(f"\n  Send sats to this address ({path}):")
     print(f"\n    {addr}\n")
@@ -803,10 +803,10 @@ def run_invite_create(network: str, mempool_base: str, wait: bool,
     print("\n  The invite code -- it IS the sats; anyone holding it can spend them:")
     print(f"\n    {code}\n")
     print("  Give it to the person you are inviting.  They run:")
-    print(f"    causeway spawn generate --invite {code[:12]}…")
+    print(f"    gw mint --invite {code}")
     if not wait:
         print("\n  Not waiting for funding (--no-wait).  Check later with:")
-        print(f"    causeway invite show {code[:12]}…")
+        print(f"    gw invite show {code}")
         return code
 
     print(f"\n  Waiting for the funding to confirm (checking every {poll_interval}s)...")

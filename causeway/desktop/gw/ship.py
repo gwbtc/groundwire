@@ -9,6 +9,7 @@ thread, so an agent that is not there answers nothing instead of taking
 
 from __future__ import annotations
 
+import filecmp
 import os
 import re
 import shutil
@@ -19,7 +20,8 @@ from pathlib import Path
 
 from . import noun as N
 from .connsock import ConnSock, ConnError, GoofError
-from .layout import GW_DIR, GwError, ShipConfig, pill_file, piers_dir, var_dir, vere_bin
+from .layout import (DEFAULT_GATEWAY, GwError, ShipConfig, pier_path, release_info,
+                     settle_mint, var_dir, vere_bin)
 
 STRAND_HEAD = (
     "=/  m  (strand ,vase)\n"
@@ -57,10 +59,7 @@ class Ship:
     # ------------------------------------------------------------ places --
     @property
     def pier(self) -> Path:
-        p = piers_dir() / self.name
-        if not p.exists() and (GW_DIR / self.name / ".urb").exists():
-            return GW_DIR / self.name          # the pre-2026.8 flat layout
-        return p
+        return pier_path(self.name)
 
     @property
     def exists(self) -> bool:
@@ -68,17 +67,76 @@ class Ship:
 
     @property
     def log(self) -> Path:
-        p = var_dir() / f"{self.name}.log"
-        if not p.exists() and (GW_DIR / f"{self.name}.log").exists():
-            return GW_DIR / f"{self.name}.log"
-        return p
+        """In the pier; in var/ while a first boot has yet to make the pier."""
+        p, early = self.pier / "ship.log", var_dir() / f"{self.name}.log"
+        return p if p.exists() or (self.pier.is_dir() and not early.exists()) else early
+
+    def settle(self) -> None:
+        """Move what was kept outside the pier until it existed into it: the
+        log, which vere keeps writing to, and the mint's files."""
+        log = self.log
+        if log.parent != self.pier and log.exists():
+            os.replace(log, self.pier / "ship.log")
+        settle_mint(self.name)
 
     @property
     def sock(self) -> Path:
         return self.pier / ".urb" / "conn.sock"
 
+    # -------------------------------------------------------------- vere --
+    @property
+    def vere(self) -> Path:
+        """The pier's own vere, which every start uses."""
+        return self.pier / ".run"
+
+    def dock(self, vere: Path | None = None) -> None:
+        """Copy a vere into the pier: the installed one unless told.  Not
+        while the ship runs."""
+        vere = vere or vere_bin()
+        try:
+            out = subprocess.run([str(vere), "--version"], capture_output=True, text=True, timeout=60).stdout
+            version = out.split()[1]                # urbit 4.6-e8986f4
+            # dock fails when the pier has a copy of this version already
+            for old in (self.pier / ".bin").glob(f"*/vere-v{version}-*"):
+                old.unlink()
+            r = subprocess.run([str(vere), "dock", str(self.pier)], capture_output=True, text=True, timeout=120)
+            why = (r.stdout + r.stderr).strip()
+            docked = r.returncode == 0 and filecmp.cmp(vere, self.vere, shallow=False)
+        except (OSError, IndexError, subprocess.SubprocessError) as e:
+            why, docked = str(e), False
+        if not docked:
+            raise GwError(f"could not copy {vere} into {self.pier}\n{why}".rstrip())
+        self.mark("docked")
+
+    def ensure_docked(self) -> None:
+        """Make sure the pier has a vere that runs on this machine.  Before
+        piers ran their own, the one docked at the first boot could be older
+        than the one the ship last ran on: replace it, once."""
+        ours = self.cfg.path.exists() and not self.marker("docked").exists()
+        if ours or not self._vere_runs():
+            self.dock()
+
+    def has_vere(self, vere: Path) -> bool:
+        """Whether the next start of the ship runs this vere."""
+        try:
+            return self.marker("docked").exists() and filecmp.cmp(vere, self.vere, shallow=False)
+        except OSError:
+            return False
+
+    def _vere_runs(self) -> bool:
+        try:
+            return subprocess.run([str(self.vere), "--version"], capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
     def marker(self, what: str) -> Path:
-        return var_dir() / f"{self.name}.{what}"
+        """A file in the pier that says a setup step is done, or not wanted."""
+        return self.pier / ".gw" / what
+
+    def mark(self, what: str) -> None:
+        m = self.marker(what)
+        m.parent.mkdir(mode=0o700, exist_ok=True)
+        m.touch()
 
     # --------------------------------------------------------- processes --
     def _ps(self) -> list[tuple[int, str]]:
@@ -98,20 +156,18 @@ class Ship:
         return rows
 
     def king_pid(self) -> int | None:
-        pier = str(self.pier)
+        pier, own = str(self.pier), str(self.vere)
         for pid, args in self._ps():
-            if "gw-vere" in args and "--snap-dir" not in args and pier in args.split():
+            if "--snap-dir" in args:
+                continue
+            if f"{args} ".startswith(f"{own} ") or ("gw-vere" in args and f" {pier} " in f"{args} "):
                 return pid
         return None
 
     def serf_pid(self) -> int | None:
-        pier = str(self.pier)
         for pid, args in self._ps():
-            parts = args.split()
-            if "--snap-dir" in parts:
-                i = parts.index("--snap-dir")
-                if i + 1 < len(parts) and parts[i + 1] == pier:
-                    return pid
+            if f" --snap-dir {self.pier} " in f"{args} ":
+                return pid
         return None
 
     def running(self) -> bool:
@@ -129,16 +185,16 @@ class Ship:
 
     # ---------------------------------------------------------- vere argv --
     def restart_argv(self) -> list[str]:
-        args = [str(vere_bin()), "-t", "--loom", str(self.cfg.loom)]
+        args = [str(self.vere), "-t", "--loom", str(self.cfg.loom)]
         if self.cfg.ames_port:
             args += ["-p", str(self.cfg.ames_port)]
         args += ["--http-port", str(self.cfg.http_port), str(self.pier)]
         return args
 
-    def fresh_argv(self, feed: str) -> list[str]:
+    def fresh_argv(self, feed: str, pill: Path, gateway: str = "") -> list[str]:
         args = [str(vere_bin()), "-t", "--loom", str(self.cfg.loom),
-                "-c", str(self.pier), "-w", self.name, "-G", feed, "-B", str(pill_file()),
-                "--http-port", str(self.cfg.http_port), "--gateway", self.cfg.gateway]
+                "-c", str(self.pier), "-w", self.name, "-G", feed, "-B", str(pill),
+                "--http-port", str(self.cfg.http_port), "--gateway", gateway or DEFAULT_GATEWAY]
         if self.cfg.ames_port:
             args += ["-p", str(self.cfg.ames_port)]
         return args
@@ -253,6 +309,18 @@ class Ship:
             time.sleep(every)
         return False
 
+    def wait_pier(self, limit: int = 600) -> None:
+        """Until a first boot has made the pier."""
+        waited = 0.0
+        while not self.exists:
+            if waited > 5 and not self.running():
+                raise GwError(f"gw-vere exited before it made the pier. The last lines of {self.log}:\n"
+                              + "\n".join(self._log_tail(15).splitlines()[-15:]))
+            if waited >= limit:
+                raise GwError(f"no pier after {limit // 60} minutes. See {self.log}")
+            time.sleep(0.5)
+            waited += 0.5
+
     def wait_up(self, limit: int = 3600, on_tick=None) -> None:
         """Until the ship answers over conn.sock; raises with the log's tail
         when vere died or the feed was refused."""
@@ -265,7 +333,7 @@ class Ship:
                 raise GwError("vere refused the feed: 'dawn: invalid private keys'. The feed must be "
                               f"the @uw (0w...) Causeway finalized. See {self.log}")
             if "bind: address already in use" in tail:
-                raise GwError(f"another process holds this ship's UDP port. See {self.log}")
+                raise GwError(f"another process holds this comet's UDP port. See {self.log}")
             if waited > 20 and not self.running():
                 raise GwError("gw-vere exited during boot. The last lines of "
                               f"{self.log}:\n" + "\n".join(self._log_tail(15).splitlines()[-15:]))
@@ -273,7 +341,7 @@ class Ship:
                 on_tick(waited)
             time.sleep(5)
             waited += 5
-        raise GwError(f"the ship did not come up within {limit // 60} minutes. See {self.log}")
+        raise GwError(f"the comet did not come up within {limit // 60} minutes. See {self.log}")
 
     def _log_tail(self, lines: int) -> str:
         try:
@@ -334,6 +402,10 @@ class Ship:
                 out.append(".".join(reversed(parts)))
         return out
 
+    def domain(self, timeout: float = 120.0) -> str:
+        """The ship's groundwire.me name, or ""."""
+        return next((d for d in self.domains(timeout) if d.endswith(".groundwire.me")), "")
+
     def status(self) -> dict:
         d: dict = {
             "ship": self.cfg.patp,
@@ -343,12 +415,14 @@ class Ship:
             "serf": self.serf_pid(),
             "event_log_age_s": self.evt_age() if self.exists else None,
             "http_port": self.cfg.http_port,
-            "release": self.cfg.release,
-            "domain": self.cfg.domain or None,
+            "release": release_info().get("tag", ""),
+            "log": str(self.log),
+            "domain": None,
         }
         if d["running"] and self.answers(20):
             d["answers"] = True
             d["identity"] = self.our(60)
+            d["domain"] = self.domain() or None
             d["synced"] = self.synced()
             d["best_block"] = self.best_block()
             d["peers"] = self.peer_count()
