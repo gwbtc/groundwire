@@ -154,9 +154,18 @@ def _columns(rows: list[tuple[str, str]], width: int = 80) -> list[str]:
 class Parser(argparse.ArgumentParser):
     """argparse, with gw's own help and errors."""
 
-    def __init__(self, *args, text: str = "", detail: str = "", **kw):
+    def __init__(self, *args, text: str = "", detail: str = "", shown=None, none: str = "",
+                 flat: bool = False, **kw):
         super().__init__(*args, **kw)
         self.text, self.detail = text, detail
+        # *shown* says whether a verb is worth listing on this machine; *none*
+        # is what to say when no verb is.  a *flat* parser's verbs share their
+        # arguments and options, so its own help shows them
+        self.shown, self.none, self.flat = shown or (lambda: True), none, flat
+
+    def _verbs(self) -> list[Parser]:
+        cmds = self._commands()
+        return list(cmds.choices.values()) if cmds and self.flat else []
 
     def _commands(self) -> argparse._SubParsersAction | None:
         return next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
@@ -170,11 +179,14 @@ class Parser(argparse.ArgumentParser):
 
     def format_usage(self) -> str:
         words = [self.prog]
-        for a in self._arguments():
+        verbs = self._verbs()
+        if verbs:
+            words.append(self._commands().metavar)
+        for a in verbs[0]._arguments() if verbs else self._arguments():
             name = a.metavar or f"<{a.dest}>"
             words.append(f"[{name}]" if a.nargs == "?" else name)
         # at the top level the only options are --help and --json
-        if self._options():
+        if self._options() or any(v._options() for v in verbs):
             words.append("[options]")
         return " ".join(words) + "\n"
 
@@ -184,21 +196,23 @@ class Parser(argparse.ArgumentParser):
             out += ["", *textwrap.wrap(para, 80, initial_indent="  ", subsequent_indent="  ")]
         cmds = self._commands()
         if cmds:
-            out += ["", *_columns([(n, p.text) for n, p in cmds.choices.items() if n not in HIDDEN])]
+            listed = [(n, p.text) for n, p in cmds.choices.items() if n not in HIDDEN and p.shown()]
+            out += ["", *(_columns(listed) if listed or not self.none else ["  " + self.none])]
         rows = []
-        for a in self._options():
+        for a in self._options() + [a for v in self._verbs() for a in v._options()]:
             flags = ", ".join(a.option_strings)
             if a.nargs != 0:
                 flags += " " + (a.metavar or f"<{a.dest.replace('_', '-')}>")
-            rows.append((flags, a.help or ""))
+            if (flags, a.help or "") not in rows:
+                rows.append((flags, a.help or ""))
         if rows:
             out += ["", "options", *_columns(rows)]
-        if cmds:
+        if cmds and not self.flat:
             out += ["", f"{self.prog} {cmds.metavar} --help for options"]
         return "\n".join(out) + "\n"
 
     def error(self, message: str) -> "NoReturn":  # noqa: F821
-        bad = re.match(r"argument (<command>|<verb>): invalid choice: '(.*?)'", message)
+        bad = re.match(r"argument (<command>|<verb>|<agent>): invalid choice: '(.*?)'", message)
         if bad:
             message = f"no {bad[1].strip('<>')} called {bad[2]}"
         print(f"{ERROR}✗{NC} {message}\n  {self.prog} --help", file=sys.stderr, flush=True)
@@ -296,6 +310,18 @@ def build_parser() -> Parser:
     s.add_argument("--from-file", default="", metavar="<path>", help="install this tarball, download nothing")
 
     command("version", "print the installed release")
+
+    from . import agents
+    s = command("agent", "add an urbit's mcp server to your agent")
+    s.flat = True
+    asub = s.add_subparsers(dest="agent_cmd", metavar="<agent>", parser_class=Parser)
+    s.none = "no agent found here; gw agent works with " + ", ".join(sorted(agents.AGENTS))
+    for a in agents.AGENTS.values():
+        g = asub.add_parser(a.name, text=a.text, shown=a.find)
+        g.add_argument("comet", nargs="?", metavar="<comet>")
+        g.add_argument("--skills", action="store_true", help="also install our urbit skills")
+        g.add_argument("--update-skills", action="store_true",
+                       help="install our urbit skills, overwriting any stale local skills")
 
     s = command("ctl", "talk to a comet over its control socket")
     s.add_argument("-s", "--comet", default="", metavar="<comet>", help="which comet")

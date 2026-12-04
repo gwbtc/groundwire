@@ -149,6 +149,7 @@ class ShipConfig:
     loom: int = DEFAULT_LOOM
     peer_discovery: bool = True
     extra: dict = field(default_factory=dict)
+    home: Path | None = None        # a pier gw did not make, wherever it is; never saved
 
     @property
     def patp(self) -> str:
@@ -156,7 +157,7 @@ class ShipConfig:
 
     @property
     def pier(self) -> Path:
-        return pier_path(self.name)
+        return self.home or pier_path(self.name)
 
     @property
     def path(self) -> Path:
@@ -353,6 +354,25 @@ def find_ship(who: str, whole: bool = False) -> str:
         if found:
             raise GwError("say which:\n" + "\n".join(found))
     raise GwError(f"no comet called {name}; `gw comets` lists the ones here")
+
+
+def foreign_pier(where: str) -> ShipConfig | None:
+    """A pier outside piers/, such as one booted with plain vere, named by
+    its path.  vere writes its http ports into it only while it runs."""
+    p = Path(where).expanduser().resolve()
+    if not (p / ".urb").is_dir() or p.parent == piers_dir().resolve():
+        return None
+    cfg = ShipConfig(name=p.name, home=p, http_port=0)
+    try:
+        ports = [ln.split() for ln in (p / ".http.ports").read_text().splitlines()]
+    except OSError:
+        return cfg
+    # "80 insecure public": the server a browser uses.  the loopback port
+    # is vere's own, and eyre answers a login there with a 500
+    ports = [r for r in ports if len(r) == 3 and r[0].isdigit() and r[1:] == ["insecure", "public"]]
+    if ports:
+        cfg.http_port = int(ports[0][0])
+    return cfg
 
 
 def pick_ship(who: str | None, candidates: Callable[[], list[str]], none: str) -> ShipConfig:
