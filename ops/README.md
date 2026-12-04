@@ -131,6 +131,128 @@ per-ship expiry timer is durable state an attacker can make us allocate. Nothing
 decays on its own — a wrong snub is undone by one of the two paths above, or not
 at all.
 
+## Contact-bundle export (v1)
+
+`%gw-btc` exposes local-only, read-only contact export scries:
+
+```hoon
+.^(* %gx /=gw-btc=/contact-bundle/v1/noun)
+.^(* %gx /=gw-btc=/contact-bundle/v1/~some-ship/noun)
+```
+
+The first exports the running ship; the second exports a retained peer.
+Both return `result` from `sur/contact-bundle.hoon`:
+
+```hoon
+[%bundle [%contact-bundle-1 target=@p attestations=(list [who=@p pass=@]) public=(unit @p)]]
+[%failed who=@p reason=?(%missing %unverified %invalid %cycle %unroutable)]
+```
+
+The successful value is the portable bundle: `jam` it for binary transport.
+The `%contact-bundle-1` mark converts this value (not the outer `%bundle`
+result) to and from JSON and MIME. JSON has `type: "contact-bundle-1"`,
+`target` as an `@p` string, an `attestations` array of objects with `who`
+(`@p` string) and `pass` (`@uw` string), and `public` as an `@p` string or
+JSON null. MIME is `text/plain`: UTF-8 text containing `(scot %uw (jam bundle))`,
+without a trailing newline. These conversions validate the version and noun
+shape, not the authenticity of the evidence. The MIME decoder requires this
+content type, an accurate byte count, and a valid encoded bundle.
+
+Attestations are full Groundwire passes, ordered sponsor-first, with the target
+last. They carry their own spawn/custody references and networking snapshots;
+the bundle does not duplicate those fields or add another signature. `public`
+names the public identity where collection stopped, or is null when the chain
+ends at a confidential identity with a direct fief and no sponsor. A public
+target yields an empty list and itself as the boundary.
+
+Public means the exporter knows it through its public index. It is **not** an
+instruction for recipients to trust the boundary: they must resolve it through
+their own PKI. A recipient without the relevant public index may still lack a
+dependency. Confidential sponsor attestations come from the verified internal
+index, not the filtered public scries. Trusted-only peer installations yield
+`%unverified`; unknown dependencies yield `%missing`. Failed exports return no
+partial bundle. A fief does not bypass a named sponsor's verification dependency.
+
+Export imposes no byte-size or sponsorship-depth cap; callers decide whether
+the returned bundle is acceptable for their transport or application. Cycles
+are rejected. It checks identity bindings, decodable evidence, key/snapshot agreement,
+cycles and route termination, but does **not** revalidate Bitcoin state, refresh
+evidence, contact anyone, or install peers. Own evidence combines the current
+key with the retained custody log (falling back to the boot pass's log).
+Retained proofs may be stale. Successful export is neither a fresh verification
+verdict nor a connectivity guarantee.
+
+Sharing a bundle discloses its confidential identities and sponsor relationships;
+export is deliberately local-only. Applications should enforce their own transport
+bounds before decoding bundles.
+
+Tests: `/tests/lib/contact-bundle` and the contact-export cases in
+`/tests/app/gw-btc`.
+
+## Contact-bundle import (v1)
+
+Send a local `%contact-import-1` poke to `%gw-btc`:
+
+```hoon
+[id=@uv bundle=bundle:contact-bundle notify=(unit [recipient=@tas reply-path=path])]
+```
+
+For example, with a bundle bound to `b` in the dojo:
+
+```hoon
+:gw-btc &contact-import-1 [0v1 b ~]
+.^(* %gx /=gw-btc=/contact-import/v1/noun)
+```
+
+The scry returns the latest `(unit status:contact-import)`. Local apps can also
+watch `/contact-import/v1` for `%contact-import-status-1` facts, including an
+initial snapshot. With `notify=[~ [%my-app /my/context]]`, the importer sends
+`%contact-import-reply-1` pokes containing `[reply-path status]` on progress and
+completion. Callback nacks do not roll back imports; the latest status remains
+available. Only one import runs at a time; a concurrent request is nacked.
+
+Status contains `id`, `target`, `installed`, `skipped`, verifier `checks`, and:
+
+```hoon
+[%verifying who=@p]
+[%complete ~]
+[%unresolved who=@p reason=@tas]
+[%rejected who=@p reason=@tas]
+```
+
+Import first validates the bundle's identity bindings and exact sponsor-first
+ordering. Any public boundary must already be in the local public index. It
+then verifies confidential sponsors before their children, using the ordinary
+Groundwire chain verifier, and installs each successful result through the
+normal positive Jael notification. Already verified equal or newer histories
+are skipped. Provisional trusted-peer installations are not verification.
+Local identity changes during verification stop the import rather than being
+overwritten. `%complete` means verification/installation succeeded or was
+already satisfied; it does not prove network connectivity or acknowledge Jael's
+subsequent processing of the notifications.
+
+Each attestation has a five-minute deadline. Missing chain state, stale evidence,
+worker failure, timeout, or a busy identity produces `%unresolved`; structurally
+invalid bundles or verifier findings of invalid evidence produce `%rejected`.
+Neither result emits a negative Jael verdict or a stale notice: arbitrary
+third-party evidence must not snub or demote a peer. Successfully installed
+sponsors are retained when a later entry fails. There is no automatic retry:
+submit the bundle again after resolving the cause; existing verified entries
+will be skipped. Late worker replies are ignored. Active imports survive agent
+reloads, and only the latest status is retained, not an unbounded history.
+
+Saved agent state is tagged `%18`, the first member of `versioned-state`.
+Tagged saves are extracted with `!<` and dispatched by version; historical
+untagged saves still use the existing structural migrations. Unknown tags are
+rejected rather than treated as a historical layout.
+Legacy migrations reconstruct `gw-state-17`, then explicitly call `migrate-17`
+to create version 18 with empty importer state. The live state already includes
+its version tag; `on-save` is simply `!>(state)` and performs no conversion.
+The live state uses `gw-state-18`; `versioned-state` is only the loading union.
+
+State-machine tests: `/tests/app/contact-import`. These simulate chain-verifier
+replies; they do not replace the verifier's Bitcoin proof tests.
+
 ## Running the desk's tests
 
 ```sh
