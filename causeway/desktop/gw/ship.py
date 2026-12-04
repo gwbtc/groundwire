@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import noun as N
 from .connsock import ConnSock, ConnError, GoofError
-from .layout import (DEFAULT_GATEWAY, GwError, ShipConfig, pier_path, release_info,
+from .layout import (DEFAULT_GATEWAY, GwError, ShipConfig, release_info,
                      settle_mint, var_dir, vere_bin)
 
 STRAND_HEAD = (
@@ -59,7 +59,7 @@ class Ship:
     # ------------------------------------------------------------ places --
     @property
     def pier(self) -> Path:
-        return pier_path(self.name)
+        return self.cfg.pier
 
     @property
     def exists(self) -> bool:

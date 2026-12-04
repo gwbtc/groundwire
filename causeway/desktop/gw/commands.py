@@ -14,8 +14,8 @@ from pathlib import Path
 from . import completion, domain, net, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
-from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, ensure_layout, find_ship, list_ships, mint_dir,
-                     minted_ships, pick_ship, pill_file, platform_tag, release_info, self_argv, spawn_proof,
+from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, ensure_layout, find_ship, foreign_pier,
+                     list_ships, mint_dir, minted_ships, pick_ship, pill_file, platform_tag, release_info, self_argv, spawn_proof,
                      validate_patp, vere_bin)
 from .ship import GoofError, Ship, strand
 
@@ -527,6 +527,88 @@ def _copy(text: str) -> bool:
         if r.returncode == 0:
             return True
     return False
+
+
+# -------------------------------------------------------------------- agent --
+
+def cmd_agent(args) -> int:
+    from . import agents
+    agent = agents.AGENTS[args.agent_cmd]
+    exe = agent.find()
+    if not exe:
+        raise GwError(f"{agent.name} is not installed here; `gw agent` lists the agents on this machine")
+    ship = _agent_ship(args.comet)
+    skills = "update" if args.update_skills else "install" if args.skills else ""
+    return {"claude": _agent_claude}[agent.name](ship, exe, skills)
+
+
+def _agent_ship(who: str | None) -> Ship:
+    """An comet in ~/.groundwire or any pier named by its path."""
+    cfg = foreign_pier(who) if who and os.sep in who else None
+    if not cfg:
+        return _up_ship(who)
+    ship = Ship(cfg)
+    if not ship.running() or not cfg.http_port:
+        raise GwError(f"nothing is running on {cfg.pier}")
+    cfg.urbit_id = ship.our(60)
+    if not cfg.urbit_id:
+        raise GwError(f"{cfg.pier} does not answer on {ship.sock}")
+    return ship
+
+
+def _agent_claude(ship: Ship, claude: str, skills: str) -> int:
+    from . import agents
+    from .web import ShipWeb
+    if not ship.agent_running("mcp-server"):
+        raise GwError(f"{ship.cfg.patp} has no %mcp-server running; see https://github.com/gwbtc/urbit-mcp")
+    web = ShipWeb(ship)
+    # claude runs on this machine, so it reaches the comet on localhost,
+    # where the certificate of a groundwire.me name would not fit
+    if not web.login() or not web.base.startswith("http://"):
+        raise GwError(f"could not log in to {ship.cfg.patp} on port {ship.cfg.http_port}")
+    cookie = next((f"{c.name}={c.value}" for c in web.jar if c.name.startswith("urbauth-")), "")
+    if not cookie:
+        raise GwError(f"{ship.cfg.patp} gave no login cookie")
+    name = agents.mcp_name(ship.cfg.pier.name)
+    url = f"http://localhost:{ship.cfg.http_port}/mcp"
+    agents.claude_add_mcp(claude, name, url, cookie)
+    good("added mcp server")
+    info(f"server id: {name}")
+    info(f"server url: {url}")
+    if skills:
+        _claude_skills(update=skills == "update")
+    info("restart claude code to pick these up")
+    return 0
+
+
+def _claude_skills(update: bool) -> None:
+    """Install the urbit skills claude lacks. To update, compare the copies
+    gw put in claude's skills folder with the newest, and replace those that
+    differ. A skill that is a link, or that comes from a plugin, is not
+    ours to replace."""
+    from . import agents
+    dest = agents.claude_dir() / "skills"
+    names = agents.URBIT_SKILLS
+    missing = [n for n in names if not agents.has_skill(n)]
+    ours = [n for n in names if update and n not in missing
+            and (dest / n).is_dir() and not (dest / n).is_symlink()]
+    for n in names:
+        if update and n not in missing + ours:
+            info(f"{n} is a link or comes from a plugin; leaving it alone")
+    if not missing + ours:
+        info("claude has the urbit skills already" + ("" if update else "; --update-skills gets the newest"))
+        return
+    before = {n: agents.skill_hash(agents.skill_on_disk(dest / n)) for n in ours}
+    newest = agents.read_skills(agents.fetch_skills(), tuple(missing + ours))
+    changed = [n for n in ours if agents.skill_hash(newest[n]) != before[n]]
+    for n in missing + changed:
+        agents.write_skill(dest, n, newest[n])
+    if missing:
+        good(f"installed in {dest}: {', '.join(missing)}")
+    if changed:
+        good(f"updated in {dest}: {', '.join(changed)}")
+    if ours and not changed:
+        good("claude's urbit skills are up to date")
 
 
 # ------------------------------------------------------------------- comets --

@@ -1251,3 +1251,135 @@ def test_a_new_terminal_is_asked_for_only_when_gw_is_not_on_the_path(tmp_path, m
     assert release.ensure_on_path() is False
     _vere(tmp_path / "tools" / "gw", "1.0")
     assert release.ensure_on_path() is True
+
+
+# ------------------------------------------------------------------- agent --
+
+def _skills_tarball(files: dict[str, str]) -> bytes:
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        tf.addfile(tarfile.TarInfo("skills-master/"))
+        for name, body in files.items():
+            info = tarfile.TarInfo(f"skills-master/{name}")
+            info.size = len(body.encode())
+            tf.addfile(info, io.BytesIO(body.encode()))
+    return buf.getvalue()
+
+
+def test_agent_lists_only_the_agents_installed_here(monkeypatch, capsys):
+    from gw import agents
+    monkeypatch.setitem(agents.AGENTS, "claude", agents.Agent("claude", "claude code", lambda: ""))
+    assert cli.main(["agent"]) == 0
+    assert "no agent found here" in capsys.readouterr().out
+    monkeypatch.setitem(agents.AGENTS, "claude", agents.Agent("claude", "claude code", lambda: "/bin/claude"))
+    assert cli.main(["agent"]) == 0
+    assert "  claude  claude code" in capsys.readouterr().out
+
+
+def test_agent_fails_when_the_agent_is_not_installed(managed, monkeypatch, capsys):
+    from gw import agents
+    monkeypatch.setitem(agents.AGENTS, "claude", agents.Agent("claude", "claude code", lambda: ""))
+    with pytest.raises(SystemExit):
+        cli.main(["agent", "claude"])
+    assert "claude is not installed here" in capsys.readouterr().err
+
+
+def test_agent_claude_adds_the_comet_and_the_skills_only_when_asked(managed, monkeypatch, tmp_path, capsys):
+    from gw import agents, web
+    calls = []
+    monkeypatch.setitem(agents.AGENTS, "claude", agents.Agent("claude", "claude code", lambda: "/bin/claude"))
+    monkeypatch.setattr(Ship, "agent_running", lambda self, dude: dude == "mcp-server")
+
+    def login(self):
+        import http.cookiejar as cj
+        self.base = "http://127.0.0.1:8080"
+        self.jar.set_cookie(cj.Cookie(0, f"urbauth-~{COMET}", "0v1.abc", None, False, "127.0.0.1", False,
+                                      False, "/", True, False, None, False, None, None, {}))
+        return True
+    newest = {f"{n}/SKILL.md": n for n in agents.URBIT_SKILLS}
+    monkeypatch.setattr(web.ShipWeb, "login", login)
+    monkeypatch.setattr(agents, "claude_add_mcp", lambda *a: calls.append(a))
+    monkeypatch.setattr(agents, "fetch_skills", lambda: calls.append("fetch") or _skills_tarball(newest))
+    cc = tmp_path / "cc"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cc))
+    assert cli.main(["agent", "claude"]) == 0
+    assert calls == [("/bin/claude", COMET, "http://localhost:8080/mcp", f"urbauth-~{COMET}=0v1.abc")]
+    assert not cc.exists()
+    # a plugin has one skill; a link stands for another
+    (cc / "plugins/synced/u/p/skills/hoon").mkdir(parents=True)
+    (cc / "plugins/synced/u/p/skills/hoon/SKILL.md").write_text("old")
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "SKILL.md").write_text("mine")
+    (cc / "skills").mkdir()
+    (cc / "skills" / "urbit-mcp").symlink_to(tmp_path / "mine")
+    capsys.readouterr()
+    assert cli.main(["agent", "claude", COMET, "--skills"]) == 0
+    assert calls[-1] == "fetch"
+    assert sorted(p.name for p in (cc / "skills").iterdir()) == ["chorus-memories", "urbit-aqua-tests", "urbit-mcp"]
+    assert "installed in" in capsys.readouterr().out
+    # all there: no download
+    del calls[:]
+    assert cli.main(["agent", "claude", "--skills"]) == 0
+    assert "fetch" not in calls and "--update-skills" in capsys.readouterr().out
+    # nothing new: a download, and nothing written
+    (cc / "skills" / "chorus-memories" / ".DS_Store").write_text("")
+    assert cli.main(["agent", "claude", "--update-skills"]) == 0
+    out = capsys.readouterr().out
+    assert "fetch" in calls and "up to date" in out and "hoon is a link or comes from a plugin" in out
+    # one skill changed upstream; the link and the plugin are not ours
+    newest["urbit-aqua-tests/references/new.md"] = "new"
+    assert cli.main(["agent", "claude", "--update-skills"]) == 0
+    assert "updated in" in capsys.readouterr().out
+    assert (cc / "skills/urbit-aqua-tests/references/new.md").read_text() == "new"
+    assert (tmp_path / "mine" / "SKILL.md").read_text() == "mine"
+    assert (cc / "plugins/synced/u/p/skills/hoon/SKILL.md").read_text() == "old"
+    assert [p.name for p in (cc / "skills").glob(".*")] == []
+
+
+def test_skills_are_read_from_the_tarball_and_written_whole(tmp_path):
+    from gw import agents
+    tar = _skills_tarball({"hoon/SKILL.md": "hoon", "hoon/references/a.md": "a", "other/SKILL.md": "no"})
+    skills = agents.read_skills(tar, ("hoon",))
+    assert skills == {"hoon": {"SKILL.md": b"hoon", "references/a.md": b"a"}}
+    dest = tmp_path / "skills"
+    (dest / "hoon").mkdir(parents=True)
+    (dest / "hoon" / "stale").write_text("x")
+    agents.write_skill(dest, "hoon", skills["hoon"])
+    assert agents.skill_on_disk(dest / "hoon") == skills["hoon"]
+    assert agents.skill_hash(agents.skill_on_disk(dest / "hoon")) == agents.skill_hash(skills["hoon"])
+    with pytest.raises(layout.GwError, match="no skill called gone"):
+        agents.read_skills(tar, ("gone",))
+    with pytest.raises(layout.GwError, match="bad path"):
+        agents.read_skills(_skills_tarball({"hoon/SKILL.md": "", "hoon/../../evil": ""}), ("hoon",))
+
+
+def test_the_server_is_named_for_the_pier_folder_as_claude_allows():
+    from gw import agents
+    assert agents.mcp_name(COMET) == COMET
+    assert agents.mcp_name("my zod.v2") == "my_zod_v2"
+
+
+def test_skills_claude_has_anywhere_are_not_fetched(tmp_path, monkeypatch):
+    from gw import agents
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    for d in ("skills/hoon", "skills/synced/x/urbit-mcp", "skills/.trash/chorus-memories",
+              "plugins/synced/u/p/skills/urbit-aqua-tests", "elsewhere/skills/chorus-memories"):
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "SKILL.md").write_text("")
+    assert [agents.has_skill(s) for s in agents.URBIT_SKILLS] == [True, True, True, False]
+    (tmp_path / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"plugins": {"p@m": [{"installPath": str(tmp_path / "elsewhere")}]}}))
+    assert agents.has_skill("chorus-memories")
+
+
+def test_a_pier_gw_did_not_make_is_found_by_its_path(root, tmp_path):
+    zod = tmp_path / "gals" / "zod"
+    (zod / ".urb").mkdir(parents=True)
+    cfg = layout.foreign_pier(str(zod))
+    assert cfg.pier == zod and cfg.http_port == 0 and Ship(cfg).sock == zod / ".urb" / "conn.sock"
+    (zod / ".http.ports").write_text("12321 insecure loopback\n8081 insecure public\n")
+    assert layout.foreign_pier(str(zod)).http_port == 8081
+    assert layout.foreign_pier(str(root / "piers" / COMET)) is None
+    assert layout.foreign_pier(str(tmp_path / "gals")) is None
