@@ -2869,7 +2869,7 @@ def boot_comet(
     print("  │  to get your login code.                                │")
     print("  │                                                          │")
     print(f"  │  Wallet UI: {url + '/spv-wallet':<46s}│")
-    print(f"  │  Landscape: {url + '/apps/landscape':<46s}│")
+    print(f"  │  Home:      {url + '/':<46s}│")
     print("  └──────────────────────────────────────────────────────────┘")
     print()
     print(f"  To restart later: {vere_bin} {pier_name}")
