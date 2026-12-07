@@ -89,6 +89,19 @@ def hi_ships(ctx: Context) -> str:
     return "hi: sent to " + ", ".join(HI_SHIPS)
 
 
+def grubbery_home(ctx: Context) -> str:
+    """Grubbery's launcher at /, in Landscape's place.  %grubbery refuses
+    the poke until the shell's router grub is up, which on a first boot
+    is some minutes after the agent starts, so keep asking."""
+    for _ in range(30):
+        try:
+            _poke(ctx, "grubbery", "noun", "!>(%bind-root)")
+            return "home: / opens grubbery's launcher; Landscape stays at /apps/landscape"
+        except Exception:                            # noqa: BLE001 - a nack until the shell is up
+            time.sleep(10)
+    raise RuntimeError("%grubbery refused / for five minutes: its shell is not up")
+
+
 def nostr_relay(ctx: Context) -> str:
     j = json.dumps({"rela": {"add": NOSTR_RELAY}})
     _poke(ctx, "nostrill", "json", f"!>((need (de:json:html '{j}')))")
@@ -249,6 +262,7 @@ STEPS: list[Step] = [
     Step("peer-discovery", "gevulot", peer_discovery, first_boot_only=True),
     Step("sponsor", "gevulot", sponsor_attestation, once=False),
     Step("hi", "hood", hi_ships, once=False),
+    Step("grubbery-home", "grubbery", grubbery_home),
     Step("nostr-relay", "nostrill", nostr_relay),
     Step("gw-group", "groups", gw_group),
     Step("wallet-sweep", "gw-btc", wallet_sweep, once=False, skip=_no_change_key),

@@ -285,7 +285,8 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
                     log(f"handed {n} peer addresses to the light client")
                 except Exception as e:                       # noqa: BLE001
                     log(f"peer seeding: {e}")
-        populate.run(ctx, only={"nostr-relay", "gw-group", "wallet-sweep", "armillary", "chorus-mcp"},
+        populate.run(ctx, only={"grubbery-home", "nostr-relay", "gw-group", "wallet-sweep",
+                                "armillary", "chorus-mcp"},
                      log=log)
     good(f"{who[0].upper()}{who[1:]} is set up")
     if vps:
@@ -336,7 +337,7 @@ APPS = [
     ("Manage your identity and peers", "/apps/gevulot"),
     ("Group chats and DMs", "/apps/groups"),
     ("Use Nostr", "/apps/nostrill"),
-    ("Manage your apps", "/apps/landscape"),
+    ("Manage your apps", "/apps/grubbery"),
 ]
 
 
