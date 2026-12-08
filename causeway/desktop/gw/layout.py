@@ -310,6 +310,20 @@ def list_ships() -> list[str]:
     return sorted(p.parent.name for p in piers_dir().glob("*/.urb"))
 
 
+def claimed_http_ports(but: str) -> dict[int, str]:
+    """The http ports every other pier's ship.toml claims, running or not,
+    and the pier that claims each."""
+    ports = {}
+    for p in sorted(piers_dir().glob("*/ship.toml")):
+        if p.parent.name == but:
+            continue
+        try:
+            ports.setdefault(int(_read_toml(p).get("http-port", 0)), p.parent.name)
+        except (OSError, ValueError, TypeError):
+            continue
+    return ports
+
+
 def boot_feed(name: str) -> Path:
     """Where a finished mint leaves the feed to boot."""
     return mint_dir() / f"{name}-boot.feed"

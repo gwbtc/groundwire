@@ -14,9 +14,9 @@ from pathlib import Path
 from . import completion, domain, net, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
-from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, ensure_layout, find_ship, list_ships, mint_dir,
-                     minted_ships, pick_ship, pill_file, platform_tag, release_info, self_argv, spawn_proof,
-                     validate_patp, vere_bin)
+from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, claimed_http_ports, ensure_layout, find_ship,
+                     list_ships, mint_dir, minted_ships, pick_ship, pill_file, platform_tag, release_info, self_argv,
+                     spawn_proof, validate_patp, vere_bin)
 from .ship import GoofError, Ship, strand
 
 MIN_FREE_GB = 20
@@ -144,7 +144,7 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
         raise GwError(f"{ship.pier} already exists; `gw start {cfg.name}` restarts it")
     boot_pill = pill_file(pill)
     step("Booting your comet ")
-    cfg.http_port = _free_http_port(cfg.http_port)
+    cfg.http_port = _free_http_port(cfg.http_port, cfg.name)
     ship.log.parent.mkdir(parents=True, exist_ok=True)
     ship.log.write_text("")
     # the first boot is a plain process: the service unit takes over once the
@@ -175,6 +175,8 @@ def cmd_start(args) -> int:
     _need_release()
     ship = _ship_to_start(args)
     cfg = ship.cfg
+    if args.port and not ship.running():
+        _check_port(args.port, cfg.name)
     if not ship.exists:
         feed = _read(args.feed_file or boot_feed(cfg.name)).strip()
         if not feed.startswith("0w"):
@@ -193,17 +195,20 @@ def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = Fals
     """Start a ship that has a pier, and do what every start does."""
     cfg = ship.cfg
     info(f"Starting {cfg.patp}")
-    if ship.running():
+    running = ship.running()
+    if running:
         info(f"already running (pid {ship.king_pid() or ship.serf_pid()})")
     else:
-        cfg.http_port = _free_http_port(cfg.http_port)
+        cfg.http_port = _free_http_port(cfg.http_port, cfg.name)
+    # claim the port in ship.toml before vere takes it, so the two never differ
+    cfg.save()
+    if not running:
         ship.ensure_docked()
         if detached:
             ship.settle()
             ship.spawn_detached(ship.restart_argv())
         else:
             service.start(ship)
-    cfg.save()
     with LogWindow(ship.log):
         _wait_and_check(ship, quiet=True)
     good(f"{cfg.patp} is up at {_ship_url(ship)}")
@@ -320,16 +325,36 @@ def _setup_log(ship: Ship):
     return log
 
 
-def _free_http_port(port: int) -> int:
+def _port_taken(port: int, claimed: dict[int, str]) -> str:
+    """Why the comet cannot have *port*, or "" if it can."""
     import socket
+    if port in claimed:
+        return f"~{claimed[port]} has port {port}"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return f"something is already listening on port {port}"
+    return ""
+
+
+def _free_http_port(port: int, name: str) -> int:
+    """The first port from *port* that nothing listens on and no other
+    comet's ship.toml claims, so a stopped comet keeps its port."""
+    claimed = claimed_http_ports(but=name)
     for p in range(port, port + 50):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind(("127.0.0.1", p))
-            except OSError:
-                continue
+        if not _port_taken(p, claimed):
             return p
     raise GwError(f"no free TCP port in {port}-{port + 49} for the comet's web server")
+
+
+def _check_port(port: int, name: str) -> None:
+    """Refuse a port the user asked for by name if it is taken, and say
+    which one to ask for instead."""
+    why = _port_taken(port, claimed_http_ports(but=name))
+    if why:
+        free = _free_http_port(port + 1, name)
+        raise GwError(f"{why}\n  the next free port is {free}\n  `gw start {name} --port {free}`")
 
 
 # what the ship serves, for the summary: (what you can do, url path)

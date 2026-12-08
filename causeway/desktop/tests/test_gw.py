@@ -40,6 +40,23 @@ def root(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_a_comet_skips_the_http_ports_other_comets_claim(root):
+    from gw import commands
+    layout.ShipConfig(name="sampel-palnet-sampel-palnet", http_port=47110).save()
+    layout.ShipConfig(name=COMET, http_port=47110).save()
+    assert layout.claimed_http_ports(but=COMET) == {47110: "sampel-palnet-sampel-palnet"}
+    assert commands._free_http_port(47110, COMET) == 47111
+    assert commands._free_http_port(47110, "sampel-palnet-sampel-palnet") == 47111
+
+
+def test_an_explicit_port_another_comet_claims_is_refused(root):
+    from gw import commands
+    layout.ShipConfig(name="sampel-palnet-sampel-palnet", http_port=47110).save()
+    with pytest.raises(layout.GwError, match=r"(?s)~sampel-palnet-sampel-palnet has port 47110\n.*--port 47111"):
+        commands._check_port(47110, COMET)
+    commands._check_port(47111, COMET)
+
+
 def test_ship_toml_round_trip(root):
     cfg = layout.ShipConfig(name=COMET, http_port=8082, ames_port=34567, verified=True, sponsor_verified=False)
     cfg.extra["note"] = 'quoted "text"'
@@ -580,7 +597,7 @@ def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
 def test_restart_is_a_line_a_step(managed, monkeypatch, capsys):
     from gw import commands
     monkeypatch.setattr(Ship, "domain", lambda self, t: "")
-    monkeypatch.setattr(commands, "_free_http_port", lambda port: port)
+    monkeypatch.setattr(commands, "_free_http_port", lambda port, name: port)
     assert cli.main(["restart"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         f"· Stopping ~{COMET}", "✓ stopped; the pier is untouched", f"· Starting ~{COMET}",
