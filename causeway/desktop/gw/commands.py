@@ -14,9 +14,9 @@ from pathlib import Path
 from . import completion, domain, net, peers, populate, release, service
 from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
-from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, claimed_http_ports, ensure_layout, find_ship,
-                     list_ships, mint_dir, minted_ships, pick_ship, pill_file, platform_tag, release_info, self_argv,
-                     spawn_proof, validate_patp, vere_bin)
+from .layout import (DEFAULT_AMES_PORT, GW_DIR, GwError, ShipConfig, boot_feed, claimed_ports, ensure_layout,
+                     find_ship, list_ships, mint_dir, minted_ships, pick_ship, pill_file, platform_tag, release_info,
+                     self_argv, spawn_proof, validate_patp, vere_bin)
 from .ship import GoofError, Ship, strand
 
 MIN_FREE_GB = 20
@@ -145,6 +145,7 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
     boot_pill = pill_file(pill)
     step("Booting your comet ")
     cfg.http_port = _free_http_port(cfg.http_port, cfg.name)
+    cfg.ames_port = _ames_port(cfg)
     ship.log.parent.mkdir(parents=True, exist_ok=True)
     ship.log.write_text("")
     # the first boot is a plain process: the service unit takes over once the
@@ -175,8 +176,13 @@ def cmd_start(args) -> int:
     _need_release()
     ship = _ship_to_start(args)
     cfg = ship.cfg
-    if args.port and not ship.running():
-        _check_port(args.port, cfg.name)
+    if ship.exists and ship.running():
+        _refuse_to_move(cfg, args)
+    else:
+        if args.port:
+            _check_port("http", args.port, cfg.name)
+        if args.ames_port:
+            _check_port("ames", args.ames_port, cfg.name)
     if not ship.exists:
         feed = _read(args.feed_file or boot_feed(cfg.name)).strip()
         if not feed.startswith("0w"):
@@ -191,6 +197,22 @@ def cmd_start(args) -> int:
     return _start_pier(ship, wait=not args.dont_wait, vps=args.vps, detached=args.detached)
 
 
+def _refuse_to_move(cfg: ShipConfig, args) -> None:
+    """A running comet keeps the ports and loom it started with: ship.toml
+    must not name others."""
+    for flag, now, asked in (("--port", cfg.http_port, args.port),
+                             ("--ames-port", cfg.ames_port, args.ames_port),
+                             ("--loom", cfg.loom, args.loom)):
+        if asked and asked != now:
+            what = flag.lstrip("-").replace("-", " ")
+            raise GwError(
+                f"{cfg.patp} is running, with {what} {now}\n"
+                f"  stop it first to start it with {what} {asked}\n"
+                f"  `gw stop {cfg.name} gw start {cfg.name} {flag} {asked}`"
+                f"  `gw start {cfg.name} {flag} {asked}`"
+            )
+
+
 def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = False) -> int:
     """Start a ship that has a pier, and do what every start does."""
     cfg = ship.cfg
@@ -200,7 +222,8 @@ def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = Fals
         info(f"already running (pid {ship.king_pid() or ship.serf_pid()})")
     else:
         cfg.http_port = _free_http_port(cfg.http_port, cfg.name)
-    # claim the port in ship.toml before vere takes it, so the two never differ
+        cfg.ames_port = _ames_port(cfg)
+    # claim the ports in ship.toml before vere takes them, so the two never differ
     cfg.save()
     if not running:
         ship.ensure_docked()
@@ -325,36 +348,58 @@ def _setup_log(ship: Ship):
     return log
 
 
-def _port_taken(port: int, claimed: dict[int, str]) -> str:
-    """Why the comet cannot have *port*, or "" if it can."""
+# a comet's two ports: its ship.toml key, the socket that holds it and the
+# address vere binds, and the flag that asks for one
+PORTS = {"http": ("http-port", "tcp", "127.0.0.1", "--port"),
+         "ames": ("ames-port", "udp", "", "--ames-port")}
+
+
+def _port_taken(kind: str, port: int, claimed: dict[int, str]) -> str:
+    """Why the comet cannot have port, or "" if it can."""
     import socket
+    _, proto, host, _ = PORTS[kind]
     if port in claimed:
-        return f"~{claimed[port]} has port {port}"
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        return f"~{claimed[port]} has {kind} port {port}"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM) as s:
         try:
-            s.bind(("127.0.0.1", port))
+            s.bind((host, port))
         except OSError:
-            return f"something is already listening on port {port}"
+            return f"another process holds {proto.upper()} port {port}"
     return ""
 
 
-def _free_http_port(port: int, name: str) -> int:
-    """The first port from *port* that nothing listens on and no other
-    comet's ship.toml claims, so a stopped comet keeps its port."""
-    claimed = claimed_http_ports(but=name)
+def _free_port(kind: str, port: int, name: str) -> int:
+    """The first port from port that nothing holds and no other comet's
+    ship.toml claims, so a stopped comet keeps its ports."""
+    claimed = claimed_ports(PORTS[kind][0], but=name)
     for p in range(port, port + 50):
-        if not _port_taken(p, claimed):
+        if not _port_taken(kind, p, claimed):
             return p
-    raise GwError(f"no free TCP port in {port}-{port + 49} for the comet's web server")
+    raise GwError(f"no free {kind} port in {port}-{port + 49}")
 
 
-def _check_port(port: int, name: str) -> None:
-    """Refuse a port the user asked for by name if it is taken, and say
-    which one to ask for instead."""
-    why = _port_taken(port, claimed_http_ports(but=name))
+def _free_http_port(port: int, name: str) -> int:
+    return _free_port("http", port, name)
+
+
+def _ames_port(cfg: ShipConfig) -> int:
+    """The UDP port to start the comet on.  A port in ship.toml is fixed (a
+    fief posted on chain may name it), and vere dies on one it cannot bind;
+    without one, gw picks a port no other comet claims, not vere."""
+    if cfg.ames_port:
+        _check_port("ames", cfg.ames_port, cfg.name)
+        return cfg.ames_port
+    return _free_port("ames", DEFAULT_AMES_PORT, cfg.name)
+
+
+def _check_port(kind: str, port: int, name: str) -> None:
+    """Refuse a port the comet must have if it is taken, and say which one
+    to ask for instead."""
+    why = _port_taken(kind, port, claimed_ports(PORTS[kind][0], but=name))
     if why:
-        free = _free_http_port(port + 1, name)
-        raise GwError(f"{why}\n  the next free port is {free}\n  `gw start {name} --port {free}`")
+        free = _free_port(kind, port + 1, name)
+        raise GwError(f"{why}\n  the next free {kind} port is {free}\n"
+                      f"  `gw start {name} {PORTS[kind][3]} {free}`")
 
 
 # what the ship serves, for the summary: (what you can do, url path)

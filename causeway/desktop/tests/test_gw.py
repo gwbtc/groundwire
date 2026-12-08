@@ -44,7 +44,7 @@ def test_a_comet_skips_the_http_ports_other_comets_claim(root):
     from gw import commands
     layout.ShipConfig(name="sampel-palnet-sampel-palnet", http_port=47110).save()
     layout.ShipConfig(name=COMET, http_port=47110).save()
-    assert layout.claimed_http_ports(but=COMET) == {47110: "sampel-palnet-sampel-palnet"}
+    assert layout.claimed_ports("http-port", but=COMET) == {47110: "sampel-palnet-sampel-palnet"}
     assert commands._free_http_port(47110, COMET) == 47111
     assert commands._free_http_port(47110, "sampel-palnet-sampel-palnet") == 47111
 
@@ -52,9 +52,53 @@ def test_a_comet_skips_the_http_ports_other_comets_claim(root):
 def test_an_explicit_port_another_comet_claims_is_refused(root):
     from gw import commands
     layout.ShipConfig(name="sampel-palnet-sampel-palnet", http_port=47110).save()
-    with pytest.raises(layout.GwError, match=r"(?s)~sampel-palnet-sampel-palnet has port 47110\n.*--port 47111"):
-        commands._check_port(47110, COMET)
-    commands._check_port(47111, COMET)
+    with pytest.raises(layout.GwError, match=r"~sampel-palnet-sampel-palnet has http port 47110\n"
+                                             r"  the next free http port is 47111\n"
+                                             rf"  `gw start {COMET} --port 47111`"):
+        commands._check_port("http", 47110, COMET)
+    commands._check_port("http", 47111, COMET)
+
+
+def test_an_ames_port_another_comet_claims_is_refused(root):
+    from gw import commands
+    layout.ShipConfig(name="sampel-palnet-sampel-palnet", ames_port=47120).save()
+    layout.ShipConfig(name=COMET).save()            # ames-port = 0 claims nothing
+    assert layout.claimed_ports("ames-port", but=COMET) == {47120: "sampel-palnet-sampel-palnet"}
+    with pytest.raises(layout.GwError, match=rf"has ames port 47120\n.*\n  `gw start {COMET} --ames-port 47121`"):
+        commands._check_port("ames", 47120, COMET)
+
+
+def test_an_ames_port_another_process_holds_is_refused(root):
+    import socket
+    from gw import commands
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("", 0))
+        port = s.getsockname()[1]
+        with pytest.raises(layout.GwError, match=f"another process holds UDP port {port}"):
+            commands._check_port("ames", port, COMET)
+
+
+def test_a_comet_without_an_ames_port_gets_one_no_other_comet_claims(root):
+    from gw import commands
+    layout.ShipConfig(name="sampel-palnet-sampel-palnet", ames_port=47130).save()
+    cfg = layout.ShipConfig(name=COMET)
+    assert commands._free_port("ames", 47130, COMET) == 47131
+    cfg.ames_port = 47140
+    assert commands._ames_port(cfg) == 47140        # a port in ship.toml stays
+
+
+def test_a_running_comet_is_not_moved_to_other_ports(root):
+    import argparse
+    from gw import commands
+    cfg = layout.ShipConfig(name=COMET, http_port=8081, ames_port=31337, loom=32)
+    same = argparse.Namespace(port=8081, ames_port=0, loom=0)
+    commands._refuse_to_move(cfg, same)
+    with pytest.raises(layout.GwError, match=rf"is running, with port 8081\n"
+                                             rf"  stop it first to start it with port 8082\n"
+                                             rf"  `gw stop {COMET} && gw start {COMET} --port 8082`"):
+        commands._refuse_to_move(cfg, argparse.Namespace(port=8082, ames_port=0, loom=0))
+    with pytest.raises(layout.GwError, match="with ames port 31337"):
+        commands._refuse_to_move(cfg, argparse.Namespace(port=0, ames_port=31338, loom=0))
 
 
 def test_ship_toml_round_trip(root):

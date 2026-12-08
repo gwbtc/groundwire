@@ -37,6 +37,8 @@ GW_DIR = Path(os.environ.get("GROUNDWIRE_DIR") or (Path.home() / ".groundwire"))
 DEFAULT_GATEWAY = os.environ.get("GW_GATEWAY", "http://146.190.199.0:80")
 DEFAULT_SPONSOR = "~barmul-bolmet-ronlus-lighul--rovtun-satryc-moclug-daplyd"
 DEFAULT_HTTP_PORT = int(os.environ.get("GROUNDWIRE_PORT", "8080"))
+# below every OS's ephemeral range, so nothing borrows it while a comet is down
+DEFAULT_AMES_PORT = int(os.environ.get("GROUNDWIRE_AMES_PORT", "31337"))
 DEFAULT_LOOM = int(os.environ.get("GROUNDWIRE_LOOM", "32"))
 RELEASE_REPO = os.environ.get("GROUNDWIRE_REPO", "gwbtc/release")
 MEMPOOL_API = os.environ.get("MEMPOOL_API", "https://mempool.space/api")
@@ -145,7 +147,7 @@ class ShipConfig:
     sponsor: str = DEFAULT_SPONSOR  # a @p, or "" for none
     sponsor_verified: bool = True
     http_port: int = DEFAULT_HTTP_PORT
-    ames_port: int = 0              # 0 = let vere pick
+    ames_port: int = 0              # 0 = gw picks one at the next start
     loom: int = DEFAULT_LOOM
     peer_discovery: bool = True
     extra: dict = field(default_factory=dict)
@@ -310,17 +312,19 @@ def list_ships() -> list[str]:
     return sorted(p.parent.name for p in piers_dir().glob("*/.urb"))
 
 
-def claimed_http_ports(but: str) -> dict[int, str]:
-    """The http ports every other pier's ship.toml claims, running or not,
-    and the pier that claims each."""
+def claimed_ports(key: str, but: str) -> dict[int, str]:
+    """The ports under key (http-port, ames-port) that every other pier's
+    ship.toml claims, running or not, and the pier that claims each."""
     ports = {}
     for p in sorted(piers_dir().glob("*/ship.toml")):
         if p.parent.name == but:
             continue
         try:
-            ports.setdefault(int(_read_toml(p).get("http-port", 0)), p.parent.name)
+            port = int(_read_toml(p).get(key, 0))
         except (OSError, ValueError, TypeError):
             continue
+        if port:
+            ports.setdefault(port, p.parent.name)
     return ports
 
 

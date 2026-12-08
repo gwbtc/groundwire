@@ -257,7 +257,7 @@ def build_parser() -> Parser:
     s.add_argument("--proof", default="", metavar="<path>", help="first boot: the spawn commitment (default: the mint's)")
     s.add_argument("--port", type=int, default=0, metavar="<n>",
                    help="http port (default: 8080, or the next free one)")
-    s.add_argument("--ames-port", type=int, default=0, metavar="<n>", help="udp port (default: vere picks)")
+    s.add_argument("--ames-port", type=int, default=0, metavar="<n>", help="udp port (default: 31337, or the next free one)")
     s.add_argument("--loom", type=int, default=0, metavar="<n>", help="size of the loom, as a power of two")
     s.add_argument("--gateway", default="", metavar="<url>", help="first boot: the gateway to boot through")
     s.add_argument("--pill", default="", metavar="<path>", help="first boot: the pill to boot (default: the release's)")
