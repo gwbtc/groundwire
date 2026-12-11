@@ -76,14 +76,14 @@ class ShipWeb:
             return None
 
     # ------------------------------------------------------------ shell --
-    def grub_tool(self, name: str, args: dict, path: str = "") -> str:
+    def grub_tool(self, name: str, args: dict, path: str = "", timeout: float = 120) -> str:
         """One MCP tool call into the shell (POST /grubbery/tools)."""
         call = {"tool_name": name, "tool_args": args}
         if path:
             call["path"] = path
         st, body = self.post_json("/grubbery/tools", {
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "call_tool", "arguments": call}})
+            "params": {"name": "call_tool", "arguments": call}}, timeout)
         try:
             d = json.loads(body)
         except ValueError:
