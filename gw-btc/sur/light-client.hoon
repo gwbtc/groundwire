@@ -1,7 +1,7 @@
 ::  sur/light-client.hoon
 ::
-::  Verbatim copy of gwbtc/node sur/bitcoin/client.hoon at 026360c (develop as of
-::  2026-10-25 plus %bitcoin-client on the %mach vane). Moves with NODE_REF in
+::  Verbatim copy of gwbtc/node sur/bitcoin/client.hoon at 98916e4 (develop as of
+::  2026-12-09: the %mempool cases and config). Moves with NODE_REF in
 ::  gwbtc/release: a fact whose case is not in this union fails +!< in the
 ::  subscriber, gall kicks, the agent re-watches, and the ship spins (seen in
 ::  the pill's validate boot on 2026-11-03, with %config).
@@ -47,6 +47,9 @@
       blacklist-cleanup-interval=@dr
       filter-cache-range=@ud
       block-cache-range=@ud
+      mempool-cleanup-interval=@dr
+      mempool-expiry-duration=@dr
+      mempool-max-txs=@ud
   ==
 ::
 +$  bitcoin-client-action
@@ -73,6 +76,10 @@
       [%block-by-hash p=block-by-hash:update]
       [%block-by-height p=block-by-height:update]
       [%transaction p=transaction:update]
+      [%mempool-is-active p=mempool-is-active:update]
+      [%mempool p=mempool:update]
+      [%mempool-by-wtxid p=mempool-by-wtxid:update]
+      [%mempool-by-script-hash p=mempool-by-script-hash:update]
       [%peers p=peers:update]
       [%addresses p=addresses:update]
       [%blacklist p=blacklist:update]
@@ -100,6 +107,8 @@
       [%target-priority-peers p=@ud]
       [%filter-cache-range p=@ud]
       [%block-cache-range p=@ud]
+      [%mempool p=?]
+      [%mempool-max-txs p=@ud]
   ==
 ::
 ++  update
@@ -162,6 +171,18 @@
         =wtxid
         =^transaction
     ==
+  ::
+  +$  mempool-is-active  ?
+  ::
+  +$  mempool
+    $%  [%all =^mempool]
+        [%put =wtxid =mempool-entry]
+        [%del dels=(set [=wtxid reason=?(%evicted %confirmed)])]
+    ==
+  ::
+  +$  mempool-by-wtxid  [=wtxid mempool-entry]
+  ::
+  +$  mempool-by-script-hash  [=wtxid mempool-entry]
   ::
   +$  peers
     $%  [%all peers=(map earth-address earth-peer-info)]
@@ -238,6 +259,14 @@
       =confirmations
       =next-block-hash
       =chainwork
+  ==
+::
++$  mempool  (map wtxid mempool-entry)
++$  mempool-entry
+  $:  =time
+      =txid
+      =weight
+      =transaction
   ==
 ::
 --
