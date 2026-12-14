@@ -29,6 +29,10 @@ GW_GROUP_NAME = "v769287"
 SWEEP_KEEP = 5000
 ARMILLARY_REPO = "nisfeb/armillary"
 ARMILLARY_REF = "main"
+# a cold shell answers late, not never.  On a first boot a request to the
+# shell queues behind hatchery's build and its apps starting up, one event
+# at a time; forge_create_repo took 96-205 s there, against 33 s warm.
+SHELL_WAIT = 600
 
 
 @dataclass
@@ -171,34 +175,48 @@ def wallet_sweep(ctx: Context) -> str | None:
     raise RuntimeError(f"the sats did not move this time: {tail[0]}")
 
 
+def _shell_tool(web: ShipWeb, name: str, args: dict, path: str = "") -> str:
+    """A tool call that gives a cold shell SHELL_WAIT to answer, and asks
+    once more if it still has not.  A request that times out is not lost:
+    its run carries on in the shell without us, and the tools asked here
+    answer a repeat with "already exists" or an up-to-date pull."""
+    for _ in range(2):
+        try:
+            return web.grub_tool(name, args, path, timeout=SHELL_WAIT)
+        except TimeoutError:
+            continue
+    raise RuntimeError(f"{name}: the shell gave no answer in {2 * SHELL_WAIT // 60} minutes")
+
+
 def armillary(ctx: Context) -> str | None:
     web = _shell_desks(ctx)
     forge = web.forge_root()
-    res = web.grub_tool("forge_create_repo",
-                        {"name": "armillary", "remote": ARMILLARY_REPO, "ref": ARMILLARY_REF},
-                        f"{forge}/tools")
+    res = _shell_tool(web, "forge_create_repo",
+                      {"name": "armillary", "remote": ARMILLARY_REPO, "ref": ARMILLARY_REF},
+                      f"{forge}/tools")
     if res.startswith("error:") and "already" not in res:
         raise RuntimeError(f"forge_create_repo: {res}")
     web.post_json("/grubbery/forge/api/config",
-                  {"repo": "armillary.git_repo", "origin": ARMILLARY_REPO, "ref": ARMILLARY_REF, "poll": 15})
+                  {"repo": "armillary.git_repo", "origin": ARMILLARY_REPO, "ref": ARMILLARY_REF, "poll": 15},
+                  SHELL_WAIT)
     pulled = ""
     for _ in range(30):
-        pulled = web.grub_tool("git_cmd", {"path": f"{forge}/repos/armillary.git_repo", "command": "pull"},
-                               f"{forge}/tools")
+        pulled = _shell_tool(web, "git_cmd", {"path": f"{forge}/repos/armillary.git_repo", "command": "pull"},
+                             f"{forge}/tools")
         if any(k in pulled for k in ("up to date", "loned", "new object", "Fast-forward")):
             break
         time.sleep(10)
-    res = web.grub_tool("create_desk",
-                        {"name": "armillary", "source": f"{forge}/repos/armillary.git_repo/data/tree/code"})
+    res = _shell_tool(web, "create_desk",
+                      {"name": "armillary", "source": f"{forge}/repos/armillary.git_repo/data/tree/code"})
     if res.startswith("error:") and "already" not in res:
-        st, body = web.get("/grubbery/ball/apps/shell/desks?raw=1")
+        st, body = web.get("/grubbery/ball/apps/shell/desks?raw=1", SHELL_WAIT)
         if b'"armillary.desk"' not in body:
             raise RuntimeError(f"create_desk: {res}")
     web.post_json("/grubbery/api/poke/apps/shell/desks/armillary.desk/source.json?blot=/json",
-                  {"code": "@forge/repos/armillary.git_repo/data/tree/code"})
+                  {"code": "@forge/repos/armillary.git_repo/data/tree/code"}, SHELL_WAIT)
     app = None
     for _ in range(60):
-        asks = web.get_json("/apps/grubbery/asks.json") or []
+        asks = web.get_json("/apps/grubbery/asks.json", SHELL_WAIT) or []
         for a in asks if isinstance(asks, list) else []:
             if str(a.get("app", "")).endswith("/armillary.armillary_app"):
                 app = a
@@ -210,11 +228,11 @@ def armillary(ctx: Context) -> str | None:
         return "armillary: installed; approve its permission ask from the shell's home page"
     web.post_json("/apps/grubbery/permits", {
         "action": "approve-weir", "app": app["app"], "picks": {},
-        "granted": {k: app.get(k, []) for k in ("poke", "peek", "make")}})
-    web.post_json("/apps/grubbery/permits/refresh", {"full": True})
-    web.post_json("/apps/grubbery/permits/reload", {"app": app["app"]})
+        "granted": {k: app.get(k, []) for k in ("poke", "peek", "make")}}, SHELL_WAIT)
+    web.post_json("/apps/grubbery/permits/refresh", {"full": True}, SHELL_WAIT)
+    web.post_json("/apps/grubbery/permits/reload", {"app": app["app"]}, SHELL_WAIT)
     for _ in range(18):
-        st, _ = web.get("/apps/armillary")
+        st, _ = web.get("/apps/armillary", SHELL_WAIT)
         if st == 200:
             return "armillary: on the comet at /apps/armillary"
         time.sleep(10)
