@@ -1125,16 +1125,16 @@
   ::
   ::  A %light-client-backed attestation verification returned.
       [%lc-retry ~]
-    :_  this
-    ?.  synced  ~
-    :~  [%pass /best-block %agent [our.bowl light-client-agent:lca] %watch /best-block]
-    ==
+    [(best-block-cards our.bowl wex.bowl) this]
   ::
-  ::  Re-arm the /is-synced subscription after a rejected watch.  While it
-  ::  is down .synced stays %.n, i.e. we hold every writ rather than judge
-  ::  it -- the fail-closed direction.
+  ::  Re-arm the /is-synced subscription after a rejected watch or a
+  ::  kick.  While it is down .synced stays %.n, i.e. we hold every writ
+  ::  rather than judge it -- the fail-closed direction.  +refresh-synced
+  ::  may have re-opened it while we waited; a second watch on the same
+  ::  wire would be dropped by gall, so open none.
       [%synced-retry ~]
     :_  this
+    ?:  (~(has by wex.bowl) [/is-synced our.bowl light-client-agent:lca])  ~
     ~[(watch-synced our.bowl)]
   ::
       ::  (%verify-timeout is the pre-rename wire; accepted so a timer set
@@ -1685,8 +1685,14 @@
       ~[[%pass /synced-retry %arvo %b %wait (add ~s30 now.bowl)]]
     ::
         %kick
+      ::  re-watch after ~s30, never at once.  gall kicks us when a fact
+      ::  crashes this arm, and the fresh watch is answered with the same
+      ::  fact at once: re-watching in the same event spun the ship at
+      ::  100% CPU and starved the OTA that would have fixed it (#202).
+      %-  %+  plog  2
+          ~[leaf+"%gw-btc: {<light-client-agent:lca>} closed /is-synced, so attestations are held; retrying in ~s30"]
       :_  this(synced %.n)
-      ~[(watch-synced our.bowl)]
+      ~[[%pass /synced-retry %arvo %b %wait (add ~s30 now.bowl)]]
     ::
         %fact
       ::  %bitcoin-client names its fact marks after their path in its own
@@ -1702,10 +1708,19 @@
       ::  Anything else (an older %bitcoin-client, for the minutes an upgrade
       ::  takes) is SKIPPED, never handed to on-agent:def: that crashes, the
       ::  kick re-watches, the watch answers again, and the ship spins.
-      ?.  ?=(%bitcoin-client-update p.cage.sign)  `this
-      =/  u  !<(bitcoin-client-update:lc q.cage.sign)
-      ?.  ?=(%is-synced -.u)  `this
-      =/  syn  p.u
+      ::  +lc-read checks only the case it carries, so a change to another
+      ::  case in %node cannot fail it (#202).
+      =/  u  (lc-read:lca cage.sign)
+      ?~  u
+        ::  one line, where the crash it replaces dumped both union types
+        %-  ?.  ?=(%bitcoin-client-update p.cage.sign)  same
+            %+  plog  2
+            :~  leaf+"%gw-btc: cannot read a {<light-client-agent:lca>} /is-synced fact, so attestations are held"
+                leaf+"  check that %node and %gw-btc are at matching versions"
+            ==
+        `this
+      ?.  ?=(%is-synced -.u.u)  `this
+      =/  syn  p.u.u
       ?:  =(syn synced)  `this
       ::  SYNCED is a Notice and its wording is load-bearing: onboarding
       ::  docs tell people to wait for exactly this line.  Losing sync is
@@ -1734,12 +1749,14 @@
       ==
     ::
         %kick
-      ::  re-open now if synced; otherwise the /is-synced transition will
+      ::  re-open in ~s30 if synced, for the reason given at the
+      ::  /is-synced %kick above; otherwise the /is-synced transition will
       =.  best  ~
+      ?.  synced  `this
+      %-  %+  plog  2
+          ~[leaf+"%gw-btc: {<light-client-agent:lca>} closed /best-block; retrying in ~s30"]
       :_  this
-      ?.  synced  ~
-      :~  [%pass /best-block %agent [our.bowl light-client-agent:lca] %watch /best-block]
-      ==
+      ~[[%pass /lc-retry %arvo %b %wait (add ~s30 now.bowl)]]
     ::
         %fact
       ::  The node's %bitcoin-client gives /best-block facts under its own
@@ -1755,10 +1772,16 @@
       ::  which is why CI cannot see this and a live ship must.
       ::  One mark for every fact since node develop 29a84c8; anything else
       ::  is skipped, for the reason given at the +is-synced arm above.
-      ?.  ?=(%bitcoin-client-update p.cage.sign)  `this
-      =/  u  !<(bitcoin-client-update:lc q.cage.sign)
-      ?.  ?=(%best-block -.u)  `this
-      =/  upd  p.u
+      =/  u  (lc-read:lca cage.sign)
+      ?~  u
+        %-  ?.  ?=(%bitcoin-client-update p.cage.sign)  same
+            %+  plog  2
+            :~  leaf+"%gw-btc: cannot read a {<light-client-agent:lca>} /best-block fact, so the tip is not moved"
+                leaf+"  check that %node and %gw-btc are at matching versions"
+            ==
+        `this
+      ?.  ?=(%best-block -.u.u)  `this
+      =/  upd  p.u.u
       ?:  ?=(%new -.upd)
         =/  first=?  ?=(~ best)
         =.  best  ``id:block:bc`[block-hash.upd block-height.upd]

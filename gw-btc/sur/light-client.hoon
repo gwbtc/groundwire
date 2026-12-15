@@ -1,15 +1,18 @@
 ::  sur/light-client.hoon
 ::
-::  Verbatim copy of gwbtc/node sur/bitcoin/client.hoon at 98916e4 (develop as of
-::  2026-12-09: the %mempool cases and config). Moves with NODE_REF in
-::  gwbtc/release: a fact whose case is not in this union fails +!< in the
-::  subscriber, gall kicks, the agent re-watches, and the ship spins (seen in
-::  the pill's validate boot on 2026-11-03, with %config).
+::  The API of %node's %bitcoin-client agent.  This file is the source:
+::  gwbtc/node's build.zig imports it, pinned by commit, as
+::  /sur/light-client.hoon in the %node desk.  Change it here first, then
+::  bump the pin in node, so both desks are built from one file.
+::
 ::  %bitcoin-client gives every fact under ONE mark, %bitcoin-client-update,
 ::  carrying a $bitcoin-client-update: a head tag naming the case and the
-::  case's update arm as .p.  The whole union has to be here, not just the
-::  cases %gw-btc reads: +!< checks that the incoming vase's type fits ours,
-::  and the agent types every fact as the full union.
+::  case's update arm as .p.
+::
+::  The two desks still upgrade at separate times, so a fact may carry
+::  another revision of this union.  Readers go through +lc-read and
+::  +lc-update in lib/lc-attestation, which check only the case they
+::  read; never +!< a fact against the whole union.
 ::
 ::    watch path                       case
 ::    /is-synced                       %is-synced              is-synced:update

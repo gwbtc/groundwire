@@ -602,6 +602,29 @@
     (expect-eq !>(real-spk-node) !>((unflip-hexb:lca converted)))
     (expect-eq !>(real-spk) !>((flip-hexb:lca (unflip-hexb:lca real-spk))))
   ==
+::  ---- a fact typed by another revision of the union (#202) -----------
+::
+::    %node may be built against a $bitcoin-client-update whose other
+::    cases differ from ours.  The case we read must still unpack, and a
+::    case that does not fit must give ~, not a crash.
+::
+++  test-lc-read-across-union-revisions
+  =/  skew=vase
+    !>  ^-  $%([%is-synced p=?] [%config p=[@ud @ud]])
+    [%is-synced %.y]
+  =/  bad=vase
+    !>  ^-  $%([%is-synced p=@ud] [%config p=@ud])
+    [%is-synced 7]
+  ;:  weld
+    %+  expect-eq  !>(`(unit bitcoin-client-update:lc)`[~ %is-synced %.y])
+    !>((lc-read:lca [%bitcoin-client-update skew]))
+    %+  expect-eq  !>(`bitcoin-client-update:lc`[%is-synced %.y])
+    !>((lc-update:lca [%bitcoin-client-update skew]))
+    %+  expect-eq  !>(`(unit bitcoin-client-update:lc)`~)
+    !>((lc-read:lca [%bitcoin-client-update bad]))
+    %+  expect-eq  !>(`(unit bitcoin-client-update:lc)`~)
+    !>((lc-read:lca [%bitcoin-client-is-synced !>(&)]))
+  ==
 ::  ---- a whole output crosses the boundary intact --------------------
 ++  test-common-out-conversion
   =/  out  (common-out-to-bc:lca `transaction-output:bcm`[1.889 real-spk-node])
