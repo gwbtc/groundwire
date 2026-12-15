@@ -17,6 +17,9 @@
 +$  script-sig     hexb
 +$  script-pubkey  hexb
 +$  script-hash    @ux
++$  weight         @ud
++$  sats           @ud
++$  fee            sats
 ::
 +$  transaction
   $:  version=@ux
@@ -33,7 +36,7 @@
       witness=witness-stack
   ==
 +$  transaction-output
-  $:  value=@ud
+  $:  value=sats
       =script-pubkey
   ==
 +$  witness-stack        (list hexb)
@@ -73,3 +76,4 @@
   ==
 ::
 --
+
