@@ -2286,16 +2286,40 @@
   (expect !>(!(lien (app-cards cards) |=(c=card:agent:gall =(c best-watch)))))
 ::
 ::  A kick while unsynced does not re-open the flood; the next sync
-::  transition will.  A kick while synced re-opens at once.
+::  transition will.  A kick while synced re-opens after ~s30, never in
+::  the same event: a kick can mean our own arm crashed on the fact the
+::  fresh watch would answer with (#202).
 ++  test-best-block-kick-rewatches-only-when-synced
   =/  agent  gw-btc
   =^  *  agent  ~(on-init agent bowl0)
   =^  c-cold  agent  (~(on-agent agent bowl0) /best-block [%kick ~])
   =^  *  agent  (~(on-agent agent bowl0) /is-synced (synced-sign &))
   =^  c-warm  agent  (~(on-agent agent bowl0) /best-block [%kick ~])
+  =^  c-wake  agent  (~(on-arvo agent bowl0) /lc-retry [%behn %wake ~])
   ;:  weld
     (expect-eq !>(~) !>((app-cards c-cold)))
-    (expect-eq !>(~[best-watch]) !>((app-cards c-warm)))
+    %+  expect-eq
+      !>(~[[%pass /lc-retry %arvo %b %wait (add ~s30 ~2000.1.1)]])
+    !>((app-cards c-warm))
+    (expect-eq !>(~[best-watch]) !>((app-cards c-wake)))
+  ==
+::
+::  #202: a kick on /is-synced re-watches after ~s30, not at once, and
+::  the timer opens no second watch if +refresh-synced got there first.
+++  test-synced-kick-backs-off
+  =/  agent  gw-btc
+  =^  *  agent  ~(on-init agent bowl0)
+  =^  c-kick  agent  (~(on-agent agent bowl0) /is-synced [%kick ~])
+  =^  c-wake  agent  (~(on-arvo agent bowl0) /synced-retry [%behn %wake ~])
+  =/  bow  bowl0
+  =.  wex.bow  (my ~[[[/is-synced ~zod %bitcoin-client] [%.y /is-synced]]])
+  =^  c-open  agent  (~(on-arvo agent bow) /synced-retry [%behn %wake ~])
+  ;:  weld
+    %+  expect-eq
+      !>(~[[%pass /synced-retry %arvo %b %wait (add ~s30 ~2000.1.1)]])
+    !>((app-cards c-kick))
+    (expect-eq !>(~[synced-watch]) !>((app-cards c-wake)))
+    (expect-eq !>(~) !>((app-cards c-open)))
   ==
 ::
 ::  With no tip until the sync, a writ on an unsynced ship must still be
