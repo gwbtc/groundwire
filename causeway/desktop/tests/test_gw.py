@@ -577,6 +577,19 @@ def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
     assert out.startswith("\nSetting up your comet\n✓ Your comet is set up\n") and "What you can do" in out
 
 
+def test_skip_headers_seeds_no_peers_and_watches_no_sync(root, monkeypatch):
+    from gw import commands
+    for attr, v in (("running", True), ("has_desk", True), ("peer_count", 0), ("domain", "")):
+        monkeypatch.setattr(Ship, attr, lambda self, *a, v=v: v)
+    monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
+    monkeypatch.setattr(commands, "_setup_log", lambda ship: lambda msg: None)
+    monkeypatch.setattr(commands.peers, "seed", lambda *a, **k: pytest.fail("seeded"))
+    monkeypatch.setattr(commands, "watch_sync", lambda *a, **k: pytest.fail("watched"))
+    ship = Ship(layout.ShipConfig(name=COMET))
+    assert commands._after_start(ship, proof=None, first_boot=False, wait=True, vps=False, headers=False) == 0
+    assert cli.build_parser().parse_args(["start", "--skip-headers"]).skip_headers
+
+
 def test_restart_is_a_line_a_step(managed, monkeypatch, capsys):
     from gw import commands
     monkeypatch.setattr(Ship, "domain", lambda self, t: "")

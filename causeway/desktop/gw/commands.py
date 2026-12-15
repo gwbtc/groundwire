@@ -136,7 +136,7 @@ def cmd_mint(args) -> int:
 # ---------------------------------------------------------- boot and start --
 
 def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill: str = "",
-               gateway: str = "", vps: bool = False) -> int:
+               gateway: str = "", vps: bool = False, headers: bool = True) -> int:
     """Boot a new pier from the pill and the feed, then do what every start
     does."""
     ship = Ship(cfg)
@@ -167,7 +167,7 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
             service.start(ship)
             _wait_and_check(ship, quiet=True)
     good("Your comet is up")
-    return _after_start(ship, proof=proof, first_boot=True, wait=wait, vps=vps)
+    return _after_start(ship, proof=proof, first_boot=True, wait=wait, vps=vps, headers=headers)
 
 
 def cmd_start(args) -> int:
@@ -184,12 +184,14 @@ def cmd_start(args) -> int:
         _set_from_args(cfg, args)
         _keep_proof(cfg, args.proof)
         return first_boot(cfg, feed, proof, wait=not args.dont_wait, pill=args.pill,
-                          gateway=args.gateway, vps=args.vps)
+                          gateway=args.gateway, vps=args.vps, headers=not args.skip_headers)
     _set_from_args(cfg, args)
-    return _start_pier(ship, wait=not args.dont_wait, vps=args.vps, detached=args.detached)
+    return _start_pier(ship, wait=not args.dont_wait, vps=args.vps, detached=args.detached,
+                       headers=not args.skip_headers)
 
 
-def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = False) -> int:
+def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = False,
+                headers: bool = True) -> int:
     """Start a ship that has a pier, and do what every start does."""
     cfg = ship.cfg
     info(f"Starting {cfg.patp}")
@@ -207,7 +209,7 @@ def _start_pier(ship: Ship, wait: bool, vps: bool = False, detached: bool = Fals
     with LogWindow(ship.log):
         _wait_and_check(ship, quiet=True)
     good(f"{cfg.patp} is up at {_ship_url(ship)}")
-    return _after_start(ship, proof=None, first_boot=False, wait=wait, vps=vps)
+    return _after_start(ship, proof=None, first_boot=False, wait=wait, vps=vps, headers=headers)
 
 
 def _read(path) -> str:
@@ -259,7 +261,8 @@ def _wait_and_check(ship: Ship, quiet: bool = False) -> None:
         good(f"up as {our}")
 
 
-def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, vps: bool) -> int:
+def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, vps: bool,
+                 headers: bool = True) -> int:
     # the setup steps write to a log, not the terminal: none of them is
     # anything the user has to act on now
     # the ship's own log scrolls by meanwhile, so a long step shows its work
@@ -271,7 +274,10 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
     ctx = populate.Context(ship=ship, proof=proof, first_boot=first_boot)
     with LogWindow(ship.log):
         populate.run(ctx, only={"peer-discovery", "sponsor", "hi"}, log=log)
-        if not ship.has_desk("node"):
+        if not headers:
+            # --skip-headers: a comet tested offline syncs nothing
+            log("--skip-headers: no peers for the light client; it syncs no headers")
+        elif not ship.has_desk("node"):
             log("this release has no %node desk: the comet is up, but it cannot reach Bitcoin")
         else:
             have = ship.peer_count() if not first_boot else 0
@@ -296,7 +302,7 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
         except GwError as e:
             warn(str(e))            # the ship is up regardless
     rc = 0
-    if wait:
+    if wait and headers:
         try:
             rc = watch_sync(ship, heading)
         except KeyboardInterrupt:

@@ -264,6 +264,8 @@ def build_parser() -> Parser:
     s.add_argument("--vps", action="store_true", help="get a groundwire.me url and certificate for your vps")
     s.add_argument("--dont-wait", action="store_true", help="do not watch the sync")
     s.add_argument("--no-wait", dest="dont_wait", action="store_true", help=argparse.SUPPRESS)      # its old name
+    s.add_argument("--skip-headers", action="store_true",
+                   help="for testing offline: hand the light client no peers and do not watch the sync")
     s.add_argument("--detached", action="store_true",
                    help="a plain background process that does not restart by itself")
 
