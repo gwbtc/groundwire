@@ -1689,6 +1689,8 @@
       ::  crashes this arm, and the fresh watch is answered with the same
       ::  fact at once: re-watching in the same event spun the ship at
       ::  100% CPU and starved the OTA that would have fixed it (#202).
+      %-  %+  plog  2
+          ~[leaf+"%gw-btc: {<light-client-agent:lca>} closed /is-synced, so attestations are held; retrying in ~s30"]
       :_  this(synced %.n)
       ~[[%pass /synced-retry %arvo %b %wait (add ~s30 now.bowl)]]
     ::
@@ -1709,7 +1711,14 @@
       ::  +lc-read checks only the case it carries, so a change to another
       ::  case in %node cannot fail it (#202).
       =/  u  (lc-read:lca cage.sign)
-      ?~  u  `this
+      ?~  u
+        ::  one line, where the crash it replaces dumped both union types
+        %-  ?.  ?=(%bitcoin-client-update p.cage.sign)  same
+            %+  plog  2
+            :~  leaf+"%gw-btc: cannot read a {<light-client-agent:lca>} /is-synced fact, so attestations are held"
+                leaf+"  check that %node and %gw-btc are at matching versions"
+            ==
+        `this
       ?.  ?=(%is-synced -.u.u)  `this
       =/  syn  p.u.u
       ?:  =(syn synced)  `this
@@ -1743,8 +1752,10 @@
       ::  re-open in ~s30 if synced, for the reason given at the
       ::  /is-synced %kick above; otherwise the /is-synced transition will
       =.  best  ~
+      ?.  synced  `this
+      %-  %+  plog  2
+          ~[leaf+"%gw-btc: {<light-client-agent:lca>} closed /best-block; retrying in ~s30"]
       :_  this
-      ?.  synced  ~
       ~[[%pass /lc-retry %arvo %b %wait (add ~s30 now.bowl)]]
     ::
         %fact
@@ -1762,7 +1773,13 @@
       ::  One mark for every fact since node develop 29a84c8; anything else
       ::  is skipped, for the reason given at the +is-synced arm above.
       =/  u  (lc-read:lca cage.sign)
-      ?~  u  `this
+      ?~  u
+        %-  ?.  ?=(%bitcoin-client-update p.cage.sign)  same
+            %+  plog  2
+            :~  leaf+"%gw-btc: cannot read a {<light-client-agent:lca>} /best-block fact, so the tip is not moved"
+                leaf+"  check that %node and %gw-btc are at matching versions"
+            ==
+        `this
       ?.  ?=(%best-block -.u.u)  `this
       =/  upd  p.u.u
       ?:  ?=(%new -.upd)
