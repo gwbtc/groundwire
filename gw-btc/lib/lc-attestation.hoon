@@ -59,11 +59,33 @@
 ::  minutes an upgrade takes -- fails the strand here instead of being
 ::  misread.
 ::
+::  %gw-btc and %node upgrade at separate times, so the fact's type may be
+::  another revision of $bitcoin-client-update.  +!< nests the WHOLE union,
+::  and fails on a change to any case, even one we never read: in #202
+::  %config gained fields and every /is-synced fact failed.  So +!< only
+::  when the types nest; otherwise clam the noun, which checks just the
+::  case its head tag names.
+::
 ++  lc-update
   |=  =cage
   ^-  bitcoin-client-update:lc
   ?>  ?=(%bitcoin-client-update p.cage)
-  !<(bitcoin-client-update:lc q.cage)
+  ?:  (~(nest ut lc-type) | p.q.cage)
+    !<(bitcoin-client-update:lc q.cage)
+  ;;(bitcoin-client-update:lc q.q.cage)
+::
+::  +lc-read: +lc-update, or ~ for a fact we cannot read
+::
+::    for the agent's persistent watches, where a crash closes the watch
+::
+++  lc-read
+  |=  =cage
+  ^-  (unit bitcoin-client-update:lc)
+  (mole |.((lc-update cage)))
+::
+::  +lc-type: the type of $bitcoin-client-update in this desk
+::
+++  lc-type  ^~(-:!>(*bitcoin-client-update:lc))
 ::
 ::  +lc-fetch-timeout: how long ONE light-client request may take
 ::

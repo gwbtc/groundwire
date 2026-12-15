@@ -741,6 +741,20 @@
     scn
   mode.origin.sc
 ::
+::  #202: %node's union may differ from ours in cases we never read (it
+::  gained %config fields).  The /is-synced fact must still be read, where
+::  +!< against the whole union crashed, closed the watch and spun.
+::
+++  test-skewed-union-fact-is-read
+  =/  agent  gw-btc
+  =^  *  agent  ~(on-init agent bowl0)
+  =^  *  agent
+    %+  ~(on-agent agent bowl0)  /is-synced
+    :+  %fact  %bitcoin-client-update
+    !>(`$%([%is-synced p=?] [%config p=@ud])`[%is-synced &])
+  =/  rdy  (peek-noun (~(on-peek agent bowl0) /x/ready))
+  (expect-eq !>(`*`[%.y ~ %.n]) !>(`*`rdy))
+::
 ::  A fact from an older %bitcoin-client (one mark per case, before node
 ::  develop 29a84c8) arrives during the minutes an upgrade takes.  It must
 ::  be skipped -- no cards, nothing changes -- never handed to

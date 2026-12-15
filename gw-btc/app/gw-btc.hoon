@@ -1702,10 +1702,12 @@
       ::  Anything else (an older %bitcoin-client, for the minutes an upgrade
       ::  takes) is SKIPPED, never handed to on-agent:def: that crashes, the
       ::  kick re-watches, the watch answers again, and the ship spins.
-      ?.  ?=(%bitcoin-client-update p.cage.sign)  `this
-      =/  u  !<(bitcoin-client-update:lc q.cage.sign)
-      ?.  ?=(%is-synced -.u)  `this
-      =/  syn  p.u
+      ::  +lc-read checks only the case it carries, so a change to another
+      ::  case in %node cannot fail it (#202).
+      =/  u  (lc-read:lca cage.sign)
+      ?~  u  `this
+      ?.  ?=(%is-synced -.u.u)  `this
+      =/  syn  p.u.u
       ?:  =(syn synced)  `this
       ::  SYNCED is a Notice and its wording is load-bearing: onboarding
       ::  docs tell people to wait for exactly this line.  Losing sync is
@@ -1755,10 +1757,10 @@
       ::  which is why CI cannot see this and a live ship must.
       ::  One mark for every fact since node develop 29a84c8; anything else
       ::  is skipped, for the reason given at the +is-synced arm above.
-      ?.  ?=(%bitcoin-client-update p.cage.sign)  `this
-      =/  u  !<(bitcoin-client-update:lc q.cage.sign)
-      ?.  ?=(%best-block -.u)  `this
-      =/  upd  p.u
+      =/  u  (lc-read:lca cage.sign)
+      ?~  u  `this
+      ?.  ?=(%best-block -.u.u)  `this
+      =/  upd  p.u.u
       ?:  ?=(%new -.upd)
         =/  first=?  ?=(~ best)
         =.  best  ``id:block:bc`[block-hash.upd block-height.upd]

@@ -1,9 +1,8 @@
 ::  sur/bitcoin-common.hoon
 ::
-::  Faithful copy of the real node's sur/bitcoin/common.hoon (gwbtc/node,
-::  branch develop).  Kept byte-structurally identical so that %light-client
-::  facts produced by %bitcoin-client nest cleanly through our +!< in
-::  lib/lc-attestation.  Do NOT diverge these molds from the node.
+::  Bitcoin primitives shared by %gw-btc and %node.  This file is the
+::  source: gwbtc/node's build.zig imports it, pinned by commit, as
+::  /sur/bitcoin-common.hoon in the %node desk.
 ::
 |%
 +$  hexb  [wid=@ud dat=@ux]

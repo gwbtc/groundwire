@@ -1,7 +1,8 @@
 ::  sur/bitcoin-network.hoon
 ::
-::  Verbatim copy of gwbtc/node sur/bitcoin/network.hoon at develop 39648ac,
-::  needed by sur/light-client.hoon (its copy of sur/bitcoin/client.hoon).
+::  Bitcoin P2P types, needed by sur/light-client.hoon.  This file is the
+::  source: gwbtc/node's build.zig imports it, pinned by commit, as
+::  /sur/bitcoin-network.hoon in the %node desk.
 ::
 /-  *bitcoin-common
 |%
