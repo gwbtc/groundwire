@@ -1,6 +1,6 @@
-/-  spider, bitcoin, urb
+/-  spider, bc=bitcoin-common, urb
 /+  gw=groundwire, b173=bip-b173,
-    scr=btc-script, strandio, btcio, bl=bitcoin
+    scr=bitcoin-script, strandio, btcio
 /=  unv-tests  /tests/unv
 ^-  thread:spider
 |=  args=vase

@@ -1,5 +1,5 @@
 /-  ord, urb
-/+  der, scr=btc-script, bc=bitcoin, b173=bip-b173
+/+  der, scr=bitcoin-script, bcu=bitcoin-utils, b173=bip-b173
 |%
 +$  point
   $+  urb-point
@@ -166,7 +166,7 @@
     ^-  @ux
     =<  +
     %-  flipb
-    %-  dsha256:bcu:bc
+    %-  dsha256:bcu
     %-  catb  %-  zing
     ^-  (list (list octs))
     :~  ~[(flipb 4^nversion.t)]

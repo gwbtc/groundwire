@@ -15,7 +15,7 @@
 ::  node@063720b9 moved its own marks under mar/bitcoin-client/ and
 ::  renamed every fact with them.
 ::
-/-  lc=light-client
+/-  lc=bitcoin-client
 |_  u=transaction:update:lc
 ++  grab
   |%

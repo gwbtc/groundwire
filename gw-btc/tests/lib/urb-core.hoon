@@ -22,8 +22,8 @@
 ::       accepts it, INCLUDING the late reveal that the old
 ::       ++apply-spawn gate made impossible.
 ::
-/-  ord, urb, bitcoin, sa=self-attestation
-/+  *test, ul=urb-core, ol=ord, cc=gw-btc-pass, tr=taproot, lsa=self-attestation
+/-  ord, urb, bc=bitcoin-common, sa=self-attestation
+/+  *test, ul=urb-core, ol=ord, cc=gw-btc-pass, tr=bitcoin-taproot, lsa=self-attestation, bcu=bitcoin-utils
 =>
 |%
 ++  secp  secp256k1:secp:crypto
@@ -31,36 +31,44 @@
   |=  k=@
   ^-  @ux
   (compress-point:secp (mul-point-scalar:secp g:domain:curve:secp k))
+::  scripts here are big-endian $byts; +mk-tx puts them in wire order
+::
 ++  p2tr-spk
   |=  q=@ux
-  ^-  hexb:bitcoin
+  ^-  byts
   [34 `@ux`(can 3 ~[[32 q] [2 0x5120]])]
 ++  state-spk
   |=  [ikey=@ux snap=snapshot:sa]
-  ^-  hexb:bitcoin
+  ^-  byts
   (p2tr-spk (state-key:cc ikey snap))
 ::  a one-item 64-byte witness: the shape a taproot key-path spend has
 ::
-++  keypath-wit  `(list hexb:bitcoin)`~[[64 0x0]]
+++  keypath-wit  `(list hexb:bc)`~[[64 0x0]]
 ++  mk-inputw
-  |=  [=txid:ord pos=@ud wit=(list hexb:bitcoin)]
-  ^-  inputw:tx:bitcoin
-  [wit txid pos [4 0xffff.ffff] ~ ~]
+  |=  [=txid:ord pos=@ud wit=(list hexb:bc)]
+  ^-  transaction-input:bc
+  [txid pos [0 0x0] 0xffff.ffff wit]
+::  $out: an output as [script value], the script big-endian
+::
++$  out  [spk=byts value=@ud]
 ++  mk-tx
-  |=  [id=@ux is=(list inputw:tx:bitcoin) os=(list output:tx:bitcoin)]
-  ^-  tx:bitcoin
-  [id is os 0 1 ~]
+  |=  [id=@ux is=(list transaction-input:bc) os=(list out)]
+  ^-  tx:bc
+  :*  id  0x1  0  is
+      (turn os |=(o=out `transaction-output:bc`[value.o (byts-to-hexb:bcu spk.o)]))
+      0
+  ==
 ++  coinbase
-  ^-  tx:bitcoin
+  ^-  tx:bc
   (mk-tx 0xc0.1bba ~[(mk-inputw 0x0 4.294.967.295 ~)] ~[[[25 0x76.a914.88ac] 50.000.000]])
 ++  effs
-  |=  fx=(list [id:block:bitcoin effect:urb])
+  |=  fx=(list [block-id:bc effect:urb])
   ^-  (list effect:urb)
   (turn fx |=([* e=effect:urb] e))
 ::  +claims: the %claim effects a scan produced
 ::
 ++  claims
-  |=  fx=(list [id:block:bitcoin effect:urb])
+  |=  fx=(list [block-id:bc effect:urb])
   ^-  (list [who=ship =pass])
   %+  murn  (effs fx)
   |=  e=effect:urb
@@ -72,15 +80,15 @@
 ::  carries.
 ::
 ++  scan
-  |=  [st=state:urb =block:bitcoin]
-  ^-  [(list [id:block:bitcoin effect:urb]) state:urb]
+  |=  [st=state:urb block=scan-block:urb]
+  ^-  [(list [block-id:bc effect:urb]) state:urb]
   =/  oc   (abed:urb-core:ul st)
   =/  fbr  (find-block-reveals:oc block)
-  ::  exactly what +get-blocks does, and it matters: .hax is the block
-  ::  under scan, and ++update-comet stamps it onto the point it moves as
-  ::  provenance.  (++handle-block advances .num itself.)
+  ::  exactly what +get-blocks does, and it matters: .block-hash is the
+  ::  block under scan, and ++update-comet stamps it onto the point it
+  ::  moves as provenance.  (++handle-block advances .block-height itself.)
   ::
-  =.  oc   oc(hax.block-id.state hax.block)
+  =.  oc   oc(block-hash.block-id.state block-hash.block-id.block)
   =/  ub   (apply-prevouts-and-urbify:oc +.fbr -.fbr)
   abet:(handle-block:oc ub)
 ::  a fresh index whose cursor sits just below .h
@@ -130,40 +138,40 @@
 ++  late-id   0x1a.7e00
 ::
 ++  fund-tx
-  ^-  tx:bitcoin
+  ^-  tx:bc
   (mk-tx fund-id ~[(mk-inputw 0x9999 0 ~)] ~[[(p2tr-spk (mk-ikey 5)) 10.000]])
 ::  the spawn publication: an EMPTY custody log (this transaction is
 ::  entry 0), plus the opening for the hop it performs.
 ::
 ++  spawn-pub  ^-(publication:sa [(pass-of 0) opening0])
 ++  spawn-tx
-  ^-  tx:bitcoin
+  ^-  tx:bc
   %:  mk-tx  spawn-id
     ~[(mk-inputw fund-id 0 ~)]
     ~[[(state-spk ikey0 snap0) 9.500] [(make-publication:cc spawn-pub) 0]]
   ==
-++  spawn-block  ^-(block:bitcoin [0xb.10c1 0 700 ~[coinbase spawn-tx]])
+++  spawn-block  ^-(scan-block:urb [[0xb.10c1 700] ~[coinbase spawn-tx]])
 ::  a spawn whose sat-carrying output commits a DIFFERENT internal key
 ::  than the opening reveals.  The scanner still emits the claim -- it
 ::  does not check commitments any more -- and ++run-checks refuses it.
 ::
 ++  bad-spawn-tx
-  ^-  tx:bitcoin
+  ^-  tx:bc
   %:  mk-tx  spawn-id
     ~[(mk-inputw fund-id 0 ~)]
     ~[[(state-spk (mk-ikey 99) snap0) 9.500] [(make-publication:cc spawn-pub) 0]]
   ==
-++  bad-spawn-block  ^-(block:bitcoin [0xb.10c1 0 700 ~[coinbase bad-spawn-tx]])
+++  bad-spawn-block  ^-(scan-block:urb [[0xb.10c1 700] ~[coinbase bad-spawn-tx]])
 ::  entry 1: a silent custody move.  No publication, so nothing on chain
 ::  connects this transaction to the comet except the custody log.
 ::
 ++  move-tx
-  ^-  tx:bitcoin
+  ^-  tx:bc
   %:  mk-tx  move-id
     ~[(mk-inputw spawn-id 0 keypath-wit)]
     ~[[(p2tr-spk (output-pubkey:tr ikey1 ~)) 9.400]]
   ==
-++  move-block  ^-(block:bitcoin [0xb.10c2 0 701 ~[coinbase move-tx]])
+++  move-block  ^-(scan-block:urb [[0xb.10c2 701] ~[coinbase move-tx]])
 ::  the LATE publication.  Its pass carries the log for entries 0 and 1;
 ::  entry 2 is this transaction, which the payload cannot name.
 ::
@@ -172,12 +180,12 @@
   ~[[spawn-id 700 `opening0] [move-id 701 ~]]
 ++  late-pub  ^-(publication:sa [(pass-of (jam carried-log)) opening2])
 ++  late-tx
-  ^-  tx:bitcoin
+  ^-  tx:bc
   %:  mk-tx  late-id
     ~[(mk-inputw move-id 0 keypath-wit)]
     ~[[(state-spk ikey2 snap1) 9.300] [(make-publication:cc late-pub) 0]]
   ==
-++  late-block  ^-(block:bitcoin [0xb.10c3 0 702 ~[coinbase late-tx]])
+++  late-block  ^-(scan-block:urb [[0xb.10c3 702] ~[coinbase late-tx]])
 ::  the state a verified CONFIDENTIAL attestation leaves behind
 ::  (+apply-verified in app/gw-btc.hoon): the comet is in unv-ids and its
 ::  identity sat is tracked in sont-map.
@@ -197,7 +205,7 @@
 ::  decode a claimed pass back into the self-attestation a peer would get
 ::
 ++  claimed-sat
-  |=  fx=(list [id:block:bitcoin effect:urb])
+  |=  fx=(list [block-id:bc effect:urb])
   ^-  (unit self-attestation:sa)
   =/  cs  (claims fx)
   ?~  cs  ~
@@ -205,7 +213,7 @@
 ::  run the SAME pure verifier a mailed attestation goes through
 ::
 ++  verify
-  |=  [sat=self-attestation:sa start=tx:bitcoin txl=(list tx:bitcoin)]
+  |=  [sat=self-attestation:sa start=tx:bc txl=(list tx:bc)]
   ^-  result:sa
   (run-checks:lsa sat start txl `%.y ~ *(set ship) ~)
 ++  got-check
@@ -306,7 +314,7 @@
       ~[(mk-inputw a-id 0 keypath-wit) (mk-inputw 0xbbbb 0 keypath-wit)]
       ~[[[25 0x76.a914.88ac] 14.400]]
     ==
-  =/  chained  ^-(block:bitcoin [0xb.10c1 0 701 ~[coinbase a-tx b-tx]])
+  =/  chained  ^-(scan-block:urb [[0xb.10c1 701] ~[coinbase a-tx b-tx]])
   =/  [* st=state:urb]  (scan seeded chained)
   ;:  weld
     ::  who rides input 0 through both transactions and stays at offset 0
@@ -325,7 +333,7 @@
 ::  packet to the verifier and touches nothing.
 ::
 ++  test-publication-emits-a-claim-and-indexes-nothing
-  =/  [fx=(list [id:block:bitcoin effect:urb]) st=state:urb]
+  =/  [fx=(list [block-id:bc effect:urb]) st=state:urb]
     (scan (st-below 700) spawn-block)
   ;:  weld
     (expect-eq !>(1) !>((lent (claims fx))))
@@ -341,7 +349,7 @@
 ::  the block reader can.
 ::
 ++  test-claim-completes-the-log-with-its-own-transaction
-  =/  [fx=(list [id:block:bitcoin effect:urb]) *]
+  =/  [fx=(list [block-id:bc effect:urb]) *]
     (scan (st-below 700) spawn-block)
   =/  sat  (claimed-sat fx)
   ;:  weld
@@ -360,9 +368,9 @@
 ::  distinction left to make -- that was the three-way branch.
 ::
 ++  test-tracked-and-stranger-produce-the-same-claim
-  =/  [stranger=(list [id:block:bitcoin effect:urb]) *]
+  =/  [stranger=(list [block-id:bc effect:urb]) *]
     (scan (st-below 702) late-block)
-  =/  [tracked=(list [id:block:bitcoin effect:urb]) *]
+  =/  [tracked=(list [block-id:bc effect:urb]) *]
     (scan tracked-state late-block)
   (expect-eq !>((claims stranger)) !>((claims tracked)))
 ::
@@ -373,13 +381,13 @@
 ++  test-uncueable-xtr-emits-no-claim
   =/  junk-pub  ^-(publication:sa [(pass-of 0xdead.beef.dead.beef) opening0])
   =/  junk-tx
-    ^-  tx:bitcoin
+    ^-  tx:bc
     %:  mk-tx  spawn-id
       ~[(mk-inputw fund-id 0 ~)]
       ~[[(state-spk ikey0 snap0) 9.500] [(make-publication:cc junk-pub) 0]]
     ==
-  =/  [fx=(list [id:block:bitcoin effect:urb]) st=state:urb]
-    (scan (st-below 700) [0xb.10c1 0 700 ~[coinbase junk-tx]])
+  =/  [fx=(list [block-id:bc effect:urb]) st=state:urb]
+    (scan (st-below 700) [[0xb.10c1 700] ~[coinbase junk-tx]])
   ;:  weld
     (expect-eq !>(~) !>((claims fx)))
     (expect !>(?=(~ (~(get by unv-ids.st) who))))
@@ -387,7 +395,7 @@
 ::  ---- the claim, verified the way a packet is verified ---------------
 ::
 ++  test-spawn-publication-verifies
-  =/  [fx=(list [id:block:bitcoin effect:urb]) *]
+  =/  [fx=(list [block-id:bc effect:urb]) *]
     (scan (st-below 700) spawn-block)
   =/  sat  (claimed-sat fx)
   ?~  sat  (expect !>(%.n))
@@ -412,7 +420,7 @@
 ::  the custody log is now in the payload.
 ::
 ++  test-late-reveal-from-a-stranger-verifies
-  =/  [fx=(list [id:block:bitcoin effect:urb]) st=state:urb]
+  =/  [fx=(list [block-id:bc effect:urb]) st=state:urb]
     (scan (st-below 702) late-block)
   ::  the watcher has never heard of this comet
   ::
@@ -447,17 +455,17 @@
 ::  input 0 of the late transaction is nowhere near the spawn satpoint.
 ::
 ++  test-late-reveal-does-not-spend-the-spawn-satpoint
-  =/  ltx=tx:bitcoin  late-tx
+  =/  ltx=tx:bc  late-tx
   =/  fnd=sont:ord    fund
-  =/  in0  (snag 0 is.ltx)
-  (expect !>(!=([txid vout]:fnd [txid pos]:in0)))
+  =/  in0  (snag 0 inputs.ltx)
+  (expect !>(!=([txid vout]:fnd [txid vout]:in0)))
 ::
 ::  A publication whose committed output does not match the opening is
 ::  emitted as a claim -- the scanner does not judge -- and then REFUSED
 ::  by the same ++run-checks, on the named check.
 ::
 ++  test-mismatched-commitment-is-refused-by-run-checks
-  =/  [fx=(list [id:block:bitcoin effect:urb]) *]
+  =/  [fx=(list [block-id:bc effect:urb]) *]
     (scan (st-below 700) bad-spawn-block)
   =/  sat  (claimed-sat fx)
   ?~  sat  (expect !>(%.n))
@@ -484,7 +492,7 @@
         *insc-ids:ord
         (~(put by *unv-ids:urb) who before)
     ==
-  =/  [fx=(list [id:block:bitcoin effect:urb]) st=state:urb]
+  =/  [fx=(list [block-id:bc effect:urb]) st=state:urb]
     (scan seeded move-block)
   =/  pt  (need (~(get by unv-ids.st) who))
   ;:  weld

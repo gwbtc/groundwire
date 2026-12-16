@@ -1,17 +1,10 @@
 ::  sur/ord.hoon
 ::
-::  Type definitions for the ord bitcoin metaprotocol
+::  Type definitions for the ord bitcoin metaprotocol.  txid, vout and
+::  sats come from sur/bitcoin/common.hoon.
 ::
+/-  *bitcoin-common
 |%
-+$  address
-  $+  ord-address
-  $%  [%base58 @uc]
-      [%bech32 @tas]
-  ==
-::
-+$  sats  @ud
-+$  txid  @ux
-+$  vout  @ud   ::  index in tx output set
 +$  off   @ud   ::  sat index within output
 +$  sont  [=txid =vout =off]  :: satpoint
 ::

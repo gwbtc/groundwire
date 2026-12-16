@@ -1,6 +1,7 @@
 ::  btcio: Asynchronous Bitcoin input/output functions.
 ::
-/+  strandio, rpc=json-rpc, bc=bitcoin
+/-  bc=bitcoin-common, urb
+/+  strandio, rpc=json-rpc, bcu=bitcoin-utils, b-ser=bitcoin-serialization
 |%
 +$  auth
   $+  bio-auth
@@ -133,7 +134,7 @@
     ==
   ?.  ?=([%result * [%s *]] res)  (pure:m ~)
   ?~  res=(de:base16:mimes:html p.res.res)  (pure:m ~)
-  (pure:m `[txid (decodew:txu:bc u.res)])
+  (pure:m `[txid (decode-tx u.res)])
 ::
 ::  +get-raw-transaction-in-block: fetch a tx by txid AND blockhash.  Passing
 ::  the blockhash lets a NON-txindexed node find the tx (Core validates that
@@ -156,7 +157,7 @@
     ==
   ?.  ?=([%result * [%s *]] res)  (pure:m ~)
   ?~  res=(de:base16:mimes:html p.res.res)  (pure:m ~)
-  (pure:m `[txid (decodew:txu:bc u.res)])
+  (pure:m `[txid (decode-tx u.res)])
 ::
 ::  +get-tx-out: query whether a specific output is unspent (RPC gettxout).
 ::
@@ -214,7 +215,7 @@
 ::
 ++  get-block
   |=  [=req-to id=(unit @t) bloq=$%([%num p=@ud] [%hax p=@ux])]
-  =/  m  (strand:strandio (unit block:bc))
+  =/  m  (strand:strandio (unit scan-block:urb))
   ^-  form:m
   ?-  -.bloq
     %hax  (get-block-by-hash req-to id p.bloq)
@@ -223,7 +224,7 @@
 ::
 ++  get-block-by-hash
   |=  [=req-to id=(unit @t) hax=@ux]
-  =/  m  (strand:strandio (unit block:bc))
+  =/  m  (strand:strandio (unit scan-block:urb))
   ^-  form:m
   ;<  res=response:rpc  bind:m
     %+  request-rpc  req-to
@@ -270,7 +271,7 @@
 ::
 ++  get-block-by-number
   |=  [=req-to id=(unit @t) height=@ud]
-  =/  m  (strand:strandio (unit block:bc))
+  =/  m  (strand:strandio (unit scan-block:urb))
   ^-  form:m
   ;<  res=(unit @ux)  bind:m
     (get-block-hash req-to ?~(id ~ `(cat 3 'get-block-hash-' u.id)) height)
@@ -279,9 +280,9 @@
 ::
 ++  parse-block
   |=  jon=json
-  ^-  block:bc
-  =-  [hax (reward-from-height height) height txs]
-  ^-  [hax=@ux height=@ud txs=(list [txh=@ux tx=dataw:tx:bc])]
+  ^-  scan-block:urb
+  =-  [[hax height] txs]
+  ^-  [hax=@ux height=@ud txs=(list tx:bc)]
   %.  jon
   =,  dejs:format
   %-  ot
@@ -292,23 +293,28 @@
 ::
 ++  parse-tx
   |=  jon=json
-  ^-  [txid=@ux tx=dataw:tx:bc]
+  ^-  tx:bc
   %.  jon
   =,  dejs:format
   %-  ot
   :~  txid+(cu |=([* @] +<+) parse-hex)
-      hex+(cu |=(a=octs (decodew:txu:bc a)) parse-hex)
+      hex+(cu decode-tx parse-hex)
   ==
+::
+::  +decode-tx: a raw transaction as Bitcoin Core's hex gives it
+::
+::    base16 decodes the hex first byte high; the serializer reads wire
+::    order, first byte low.
+::
+++  decode-tx
+  |=  raw=byts
+  ^-  transaction:bc
+  -:de-transaction:(de-abed:de:b-ser (byts-to-hexb:bcu raw))
 ::
 ++  parse-hex
   |=  jon=json
   ?>  ?=([%s *] jon)
   (hex-to-num p.jon)
-::
-++  reward-from-height
-  |=  a=@ud
-  ^-  @ud
-  (div 5.000.000.000 (bex (div a 210.000)))
 ::
 ++  hex-to-num
   |=  a=@t

@@ -29,7 +29,7 @@
 ::  little-endian byte dump; the state commitment c is exactly 32 bytes.
 ::
 /-  ord, sa=self-attestation
-/+  taproot, btc=bitcoin, bcu=bitcoin-utils
+/+  taproot=bitcoin-taproot, bcu=bitcoin-utils
 |%
 ++  domain  %gw-btc
 ++  kelvin  9
@@ -37,7 +37,7 @@
 ::
 ++  jam-octs
   |=  n=*
-  ^-  hexb:btc
+  ^-  byts
   =/  jm  (jam n)
   =/  wid  (met 3 jm)
   [wid (rev 3 wid jm)]
@@ -265,8 +265,8 @@
 ::    see is wrong.
 ::
 ++  push-data
-  |=  b=hexb:btc
-  ^-  hexb:btc
+  |=  b=byts
+  ^-  byts
   ~|  [%push-data-width-exceeds-declared-wid (met 3 dat.b) wid.b]
   ?>  (lte (met 3 dat.b) wid.b)
   ?:  (lte wid.b 75)  [1 wid.b]
@@ -277,11 +277,11 @@
   ~|([%push-data-too-big-for-pushdata2 wid.b] !!)
 ::
 ++  publication-script
-  |=  payload=hexb:btc
-  ^-  hexb:btc
+  |=  payload=byts
+  ^-  byts
   ~|  [%publication-payload-over-cap wid.payload max-publication]
   ?>  (lte wid.payload max-publication)
-  =/  psh=hexb:btc  (push-data payload)
+  =/  psh=byts  (push-data payload)
   (cat:byt:bcu ~[[4 0x6a02.6777] [1 0x1] [1 kelvin] psh payload])
 ::  +make-publication: full OP_RETURN scriptPubKey for a $publication
 ::
@@ -294,14 +294,14 @@
 ::
 ++  make-publication
   |=  pub=publication:sa
-  ^-  hexb:btc
+  ^-  byts
   (publication-script (jam-octs pub))
 ::  +read-publication: decode a publication from an output script.
 ::  Rejects a wrong kelvin so a future protocol version's publications
 ::  are ignored, not mis-parsed.
 ::
 ++  read-publication
-  |=  script=hexb:btc
+  |=  script=byts
   ^-  (unit publication:sa)
   ::  THE HOT FILTER, and the only silent exit in this arm: it runs on
   ::  every output of every transaction in every block, and virtually
@@ -360,7 +360,7 @@
 ::    short-circuits, so a 3-byte script is refused rather than read.
 ::
 ++  publication-envelope
-  |=  script=hexb:btc
+  |=  script=byts
   ^-  ?
   ?&  (gte wid.script 6)
       =(0x6a02.6777 dat:(take:byt:bcu 4 script))
@@ -368,8 +368,8 @@
   ==
 ::
 ++  parse-publication
-  |=  script=hexb:btc
-  ^-  (unit [kel=@ud payload=hexb:btc])
+  |=  script=byts
+  ^-  (unit [kel=@ud payload=byts])
   %-  mole
   |.
   ?>  (gte wid.script 6)

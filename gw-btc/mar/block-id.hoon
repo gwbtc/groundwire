@@ -1,8 +1,8 @@
-/-  bitcoin
-|_  bid=id:block:bitcoin
+/-  bc=bitcoin-common
+|_  bid=block-id:bc
 ++  grab
   |%
-  ++  noun  id:block:bitcoin
+  ++  noun  block-id:bc
   --
 ++  grow
   |%

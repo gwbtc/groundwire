@@ -33,9 +33,31 @@
 ::  6. %gw-btc turns these fx into udiffs and
 ::     gives them to Jael.
 ::
-/-  bitcoin, ord, urb, sa=self-attestation
-/+  cc=gw-btc-pass, ol=ord
+/-  bc=bitcoin-common, ord, urb, sa=self-attestation
+/+  cc=gw-btc-pass, ol=ord, bcu=bitcoin-utils, b-ser=bitcoin-serialization
 |%
+::  +scan-block: a light-client block with each transaction's txid
+::
+::    the light client's $block carries no txids, and the scanner keys
+::    everything on them, so each is computed here once.
+::
+++  scan-block
+  |=  [=block-id:bc =block:bc]
+  ^-  scan-block:urb
+  :-  block-id
+  %+  turn  txs.block
+  |=(t=transaction:bc `tx:bc`[(make-txid:b-ser t) t])
+::
+::  +block-subsidy: newly issued sats at .height
+::
+::    the first sats of the coinbase output range, before the fees that
+::    +handle-tx:urb-core accumulates behind them.
+::
+++  block-subsidy
+  |=  height=@ud
+  ^-  @ud
+  (div 5.000.000.000 (bex (div height 210.000)))
+::
 ::  +dbg: debug prints (routine scanner findings); flip to & to see them
 ::
 ++  dbg  ^-(? |)
@@ -46,7 +68,7 @@
   |_  $+  urb-core-sample
       $:  ::
           :: cards=(list card:agent:gall)
-          fx=(list [id:block:bitcoin effect:urb])
+          fx=(list [block-id:bc effect:urb])
           cb-tx=[value=@ud urb-tx:urb]
           ::n-map=_n-map
       ==
@@ -96,14 +118,14 @@
     ::  true because of that invariant and not on its own -- and reading
     ::  it as unconditional is what made an earlier analysis of the
     ::  same-block chaining bug below blame the wrong input.
-    |=  =block:bitcoin
+    |=  block=scan-block:urb
     =|  reveals=(map [txid:ord vout:ord] [sots=(list raw-sotx:urb) value=(unit @ud)])
     ^+  [reveals block]
     ?~  txs.block
       ~|  %urb-core-block-has-no-transactions  !!
     =/  cb-tx  i.txs.block
     =/  txs    t.txs.block
-    =|  saved-txs=(list tx:bitcoin)
+    =|  saved-txs=(list tx:bc)
     |-
     ^+  [reveals block]
     ?~  txs
@@ -111,24 +133,24 @@
       block(txs [cb-tx (flop saved-txs)])
     =/  this  i.txs
     =/  spends-tracked
-      %+  lien  is.this
-      |=  inp=inputw:tx:bitcoin
-      ?=(^ (get-vout:si:ol sont-map [txid pos]:inp))
+      %+  lien  inputs.this
+      |=  inp=transaction-input:bc
+      ?=(^ (get-vout:si:ol sont-map [txid vout]:inp))
     =/  spends-saved
-      %+  lien  is.this
-      |=  inp=inputw:tx:bitcoin
-      (lien saved-txs |=(t=tx:bitcoin =(id.t txid.inp)))
+      %+  lien  inputs.this
+      |=  inp=transaction-input:bc
+      (lien saved-txs |=(t=tx:bc =(id.t txid.inp)))
     =/  has-pub
-      %+  lien  os.this
-      |=  o=output:tx:bitcoin
-      ?=(^ (read-publication:cc script-pubkey.o))
+      %+  lien  outputs.this
+      |=  o=transaction-output:bc
+      ?=(^ (read-publication:cc (hexb-to-byts:bcu script-pubkey.o)))
     ?.  ?|(has-pub spends-tracked spends-saved)
       $(txs t.txs)
     =.  reveals
-      =/  ins  is.this
+      =/  ins  inputs.this
       |-  ^+  reveals
       ?~  ins  reveals
-      =/  vout  (get-vout:si:ol sont-map [txid pos]:i.ins)
+      =/  got  (get-vout:si:ol sont-map [txid vout]:i.ins)
       ::  .sont-map is the index as it stood at the START of this block --
       ::  +handle-block, its only writer, runs after this whole pipeline --
       ::  so a satpoint created EARLIER IN THIS SAME BLOCK is not in it.
@@ -144,67 +166,55 @@
       ::  +spends-saved matched on to decide this transaction was worth
       ::  keeping.  Fall back to it.
       =/  v=@ud
-        ?^  vout  value.u.vout
+        ?^  got  value.u.got
         =/  par
-          |-  ^-  (unit tx:bitcoin)
+          |-  ^-  (unit tx:bc)
           ?~  saved-txs  ~
           ?:  =(id.i.saved-txs txid.i.ins)  `i.saved-txs
           $(saved-txs t.saved-txs)
         ?~  par  0
-        ?.  (lth pos.i.ins (lent os.u.par))  0
-        value:(snag pos.i.ins os.u.par)
-      $(ins t.ins, reveals (~(put by reveals) [txid pos]:i.ins [~ `v]))
+        ?.  (lth vout.i.ins (lent outputs.u.par))  0
+        value:(snag vout.i.ins outputs.u.par)
+      $(ins t.ins, reveals (~(put by reveals) [txid vout]:i.ins [~ `v]))
     $(txs t.txs, saved-txs [this saved-txs])
   ::
   ::  Fill in a block's txs with prevouts
   ::  given in a reveals map and restructure it
-  ::  to an urb-block. Unlike a block:bitcoin, an
+  ::  to an urb-block. Unlike a scan-block, an
   ::  urb-block tracks prevout values within inputs,
   ::  because we aren't indexing every previous block.
   ++  apply-prevouts-and-urbify
-    |=  $:  block:bitcoin 
+    |=  $:  block=scan-block:urb
             reveals=(map [txid:ord vout:ord] [sots=(list raw-sotx:urb) value=(unit @ud)])
         ==
     ^-  urb-block:urb
-    =*  block  +<-
-    =>  ?>(?=(^ txs) [cb-tx=i.txs .(txs t.txs)])
-    =-  %=  block
-          txs  ^-  (list urb-tx:urb)
-               %+  welp
-                 ^-  (list urb-tx:urb)
-                 :~  ^-  urb-tx:urb
-                     %=  cb-tx
-                       is  %+  turn
-                             is.cb-tx
-                           |=  inputw:tx:bitcoin
-                           ^-  input:urb-tx:urb
-                           [[~ 0] +<]
-                     ==
-                 ==
-               ^-  (list urb-tx:urb)
-               -
-        ==
-    |-  
-    ^-  (list tx:urb-tx:urb)
+    :+  block-id.block
+      (block-subsidy block-height.block-id.block)
+    ?>  ?=(^ txs.block)
+    ::  the coinbase spends nothing we track, so its inputs carry no value
+    ::
+    :-  =*  cb  i.txs.block
+        cb(inputs (turn inputs.cb |=(i=transaction-input:bc `input:urb-tx:urb`[[~ 0] i])))
+    =/  txs  t.txs.block
+    |-  ^-  (list urb-tx:urb)
     ?~  txs  ~
-    =/  is  is.i.txs
-    =-  [i.txs(is -) $(txs t.txs)]
-    |-  
-    ^-  (list input:urb-tx:urb)
-    ?~  is
-      ~
-    =/  rev
-      (~(get by reveals) [txid pos]:i.is)
-    ?~  rev
-      ~
-    :-  [u.rev(value (need value.u.rev)) i.is]
-    $(is t.is)
+    :_  $(txs t.txs)
+    %=    i.txs
+        inputs
+      =/  is  inputs.i.txs
+      |-  ^-  (list input:urb-tx:urb)
+      ?~  is  ~
+      =/  rev  (~(get by reveals) [txid vout]:i.is)
+      ?~  rev  ~
+      :-  [u.rev(value (need value.u.rev)) i.is]
+      $(is t.is)
+    ==
   ::
   ::  Given an urb-block, update state and emit fx.
   ++  handle-block
     |=  =urb-block:urb
     ^+  cor
-    =.  num.block-id.state  +(num.block-id.state)
+    =.  block-height.block-id.state  +(block-height.block-id.state)
     ?~  txs.urb-block
       cor  ::  XX crash instead?
     =>  %=  .
@@ -223,9 +233,9 @@
     =|  running-value=@ud
     |=  tx=urb-tx:urb
     ^+  cor
-    =/  sum-out  (roll os.tx |=([[* a=@] b=@] (add a b)))
-    =/  sum-in  (roll is.tx |=([a=input:urb-tx:urb b=@] (add value.a b)))
-    =/  inputs  is.tx
+    =/  sum-out  (roll outputs.tx |=([[a=@ *] b=@] (add a b)))
+    =/  sum-in  (roll inputs.tx |=([a=input:urb-tx:urb b=@] (add value.a b)))
+    =/  inputs  inputs.tx
     ?~  inputs  cor
     |^
     ^+  cor
@@ -290,7 +300,7 @@
       ::  reaching one of these is an operator who published on chain and
       ::  will otherwise never learn why their comet did not appear.
       ::
-      ?~  pub=(find-publication os.tx)  cor
+      ?~  pub=(find-publication outputs.tx)  cor
       =*  pass  pass.u.pub
       =*  op    opening.u.pub
       ?~  meta=(parse-pass:cc pass)
@@ -326,7 +336,7 @@
       ::  the entry names.
       ::
       =/  full=custody-log:sa
-        (snoc u.base [`txid:ord`id.tx num.block-id `op])
+        (snoc u.base [`txid:ord`id.tx block-height.block-id `op])
       ?~  done=(with-xtr:cc pass (jam full))
         ~>  %slog.[2 leaf+"%urb-core: on-chain publication by {(scow %p who)} ignored: its pass could not be re-encoded with the carrying entry; republish with a current Causeway"]
         cor
@@ -335,10 +345,10 @@
     ::
     ::  Find the first OP_RETURN "gw" publication among a tx's outputs.
     ++  find-publication
-      |=  outs=(list output:tx:bitcoin)
+      |=  outs=(list transaction-output:bc)
       ^-  (unit publication:sa)
       ?~  outs  ~
-      ?^  p=(read-publication:cc script-pubkey.i.outs)  p
+      ?^  p=(read-publication:cc (hexb-to-byts:bcu script-pubkey.i.outs))  p
       $(outs t.outs)
     ::
     ::  Given the transaction input that's currently in
@@ -351,14 +361,14 @@
     ::  - Emit %xfer event signalling point transfer to new owner sont
     ++  update-sonts
       ^+  cor
-      ?~  input=(~(get by sont-map) [txid pos]:i.inputs)
+      ?~  input=(~(get by sont-map) [txid vout]:i.inputs)
         cor
-      =.  sont-map  (~(del by sont-map) [txid pos]:i.inputs)
+      =.  sont-map  (~(del by sont-map) [txid vout]:i.inputs)
       =/  input-sonts  ~(tap by sats.u.input)
       |-  
       ^+  cor
       ?~  input-sonts  cor
-      =/  old-sont=sont:ord  [txid.i.inputs pos.i.inputs p.i.input-sonts] 
+      =/  old-sont=sont:ord  [txid.i.inputs vout.i.inputs p.i.input-sonts] 
       =/  new-sunt  
         %-  index-to-sont-with-coinbase 
         (add running-value p.i.input-sonts)
@@ -374,8 +384,8 @@
                     sont-map
                   =/  out-value
                     ?:  =(txid.new-sont id.tx)
-                      value:(snag vout.new-sont os.tx)
-                    value:(snag vout.new-sont os.cb-tx)
+                      value:(snag vout.new-sont outputs.tx)
+                    value:(snag vout.new-sont outputs.cb-tx)
                   %-  put-all:si:ol
                   :*  sont-map
                       txid.new-sont
@@ -397,12 +407,12 @@
       |=  index=@ud
       ^-  (unit sont:ord)
       ?:  (lth index sum-out)
-        ?~  sont=(index-to-sont index os.tx)  ~
+        ?~  sont=(index-to-sont index outputs.tx)  ~
         `[id.tx vout.sont off.sont]
       =/  sont  
         %-  index-to-sont 
         :-  (add value.cb-tx (sub index sum-out)) 
-        os.cb-tx
+        outputs.cb-tx
       ?:  ?|  =(~ sont) 
               (lte sum-in index)
           ==
@@ -430,12 +440,12 @@
     ::  for this point, and it is the block a reorg would have to orphan
     ::  to invalidate what we just wrote.  .block-id is set to the block
     ::  under scan before ++handle-block runs (see +get-blocks in
-    ::  app/gw-btc.hoon), so .hax is this block's, not the previous one's.
+    ::  app/gw-btc.hoon), so .block-hash is this block's, not the previous one's.
     ::
     ++  update-comet
       |=  [=state:urb com=@p =sont:ord]
       =/  point  (~(got by unv-ids:state) com)
-      =.  point  point(sont.own sont, seen `hax.block-id.state)
+      =.  point  point(sont.own sont, seen `block-hash.block-id.state)
       state(unv-ids (~(put by unv-ids:state) com point))
     ::
     ::
@@ -476,7 +486,7 @@
 ::    points are re-observed.
 ::
 ++  orphaned-points
-  |=  [st=state:urb orphans=(set hax:block:bitcoin)]
+  |=  [st=state:urb orphans=(set block-hash:bc)]
   ^-  (set @p)
   %-  silt
   %+  murn  ~(tap by unv-ids.st)
@@ -495,7 +505,7 @@
 ::  useful, this can probably move there.]
 ++  index-to-sont
   =|  vout=@ud
-  |=  [index=@ud outs=(list output:tx:bitcoin)]
+  |=  [index=@ud outs=(list transaction-output:bc)]
   ^-  $@(~ [vout=@ud off=@ud])
   ?~  outs  
     ~

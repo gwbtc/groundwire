@@ -4,7 +4,7 @@
 ::  based on the ord metaprotocol, along with state
 ::  for lib/urb and %gw-btc
 ::
-/-  bitcoin, ord
+/-  bc=bitcoin-common, ord
 |%
 ::
 +$  unv-ids       (map @p point)
@@ -27,7 +27,7 @@
       [%jael-anew dom=@tas]
   ==
 +$  state
-  $:  block-id=id:block:bitcoin
+  $:  =block-id:bc
       =sont-map:ord
       =insc-ids:ord
       =unv-ids
@@ -111,7 +111,7 @@
           fief=(unit fief)
       ==
   ::
-      seen=(unit hax:block:bitcoin)
+      seen=(unit block-hash:bc)
   ==
 ::
 +$  turf  (list @t)  ::  domain, tld first
@@ -174,33 +174,35 @@
               [%fief fief=(unit fief)]
   ==  ==  ==
 ::
+::  $scan-block: a block as the scanner reads it, each transaction
+::  with its txid
+::
++$  scan-block  [=block-id:bc txs=(list tx:bc)]
+::
+::  +urb-tx: a scanned transaction whose inputs carry the urb
+::  attestations they spend and the value of the output they spend
+::
 ++  urb-tx
   =<  tx
   |%
-  +$  tx    [id=txid:ord data]
+  +$  tx    [id=txid:bc data]
   +$  data
     $+  urb-tx-data
-    $:  is=(list input)
-        os=(list output:tx:bitcoin)
+    $:  version=@ux
+        flag=@ud
+        inputs=(list input)
+        outputs=(list transaction-output:bc)
         locktime=@ud
-        nversion=@ud
-        segwit=(unit @ud)
     ==
   +$  input
-    [[sots=(list raw-sotx) value=@ud] inputw:tx:bitcoin]
+    [[sots=(list raw-sotx) value=@ud] transaction-input:bc]
   --
 ::
-++  urb-block
-  =<  block
-  |%
-  +$  hax   @ux
-  +$  num   @ud
-  +$  id    [=hax =num]
-  +$  block
-    $:  =hax
-        reward=@ud
-        height=@ud
-        txs=(list urb-tx)
-    ==
-  --
+::  $urb-block: a scanned block, with the subsidy its coinbase claims
+::
++$  urb-block
+  $:  =block-id:bc
+      reward=@ud
+      txs=(list urb-tx)
+  ==
 --

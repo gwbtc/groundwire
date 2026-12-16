@@ -39,8 +39,8 @@
 ::
 ::  You may want to change block-confirmations and scan-batch as well.
 ::
-/-  bitcoin, spider, ord, urb, sa=self-attestation, lc=light-client
-/+  bc=bitcoin, dbug, default-agent, uc=urb-core, strandio, verb,
+/-  bc=bitcoin-common, spider, ord, urb, sa=self-attestation, lc=bitcoin-client
+/+  dbug, default-agent, uc=urb-core, strandio, verb,
     ol=ord, cc=gw-btc-pass, lsa=self-attestation, lca=lc-attestation
 ::
 |%
@@ -136,7 +136,7 @@
 +$  gw-state
   $:  urb-state=state:urb
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -219,7 +219,7 @@
 +$  gw-state-16
   $:  urb-state=state:urb
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -237,7 +237,7 @@
 +$  gw-state-15
   $:  urb-state=state:urb
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -318,7 +318,7 @@
   ==
 ::
 +$  urb-state-13
-  $:  block-id=id:block:bc
+  $:  block-id=block-id:bc
       sont-map=sont-map:ord
       insc-ids=insc-ids:ord
       unv-ids=(map @p point-13)
@@ -327,7 +327,7 @@
 +$  gw-state-14
   $:  urb-state=state:urb
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -342,7 +342,7 @@
 +$  gw-state-13
   $:  urb-state=urb-state-13
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -357,7 +357,7 @@
 +$  gw-state-12
   $:  urb-state=urb-state-13
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -373,7 +373,7 @@
 +$  gw-state-11
   $:  urb-state=urb-state-13
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -387,7 +387,7 @@
 +$  gw-state-10
   $:  urb-state=urb-state-13
       indexing=?
-      best=(unit id:block:bc)
+      best=(unit block-id:bc)
       inflight=(map ship inflight-writ)
       confidential=(set ship)
       attested=(map ship sont:ord)
@@ -499,7 +499,7 @@
           confidential.u.o15  attested.u.o15
           next-job.u.o15  sponsees.u.o15  declined.u.o15  own.u.o15
           synced.u.o15  ~
-          (migrated-origin num.block-id.urb-state.u.o15 now.bowl)  ~  ~
+          (migrated-origin block-height.block-id.urb-state.u.o15 now.bowl)  ~  ~
       ==
     `this(state ext)
   ::  A -14 state carries .reorg-halt, the scanner's reorg STOP flag.  It
@@ -523,11 +523,11 @@
           confidential.u.o14  attested.u.o14
           next-job.u.o14  sponsees.u.o14  declined.u.o14  own.u.o14
           synced.u.o14  ~
-          (migrated-origin num.block-id.urb-state.u.o14 now.bowl)  ~  ~
+          (migrated-origin block-height.block-id.urb-state.u.o14 now.bowl)  ~  ~
       ==
     ?~  reorg-halt.u.o14  `this(state ext)
     ::  a migration that changes what the scanner does: a Notice, once
-    ~>  %slog.[1 leaf+"%gw-btc: cleared the reorg halt from {<since.u.reorg-halt.u.o14>}; the scanner resumes from cursor {<num.block-id.urb-state.u.o14>} (reorgs now forget orphaned points and rewind instead of halting)"]
+    ~>  %slog.[1 leaf+"%gw-btc: cleared the reorg halt from {<since.u.reorg-halt.u.o14>}; the scanner resumes from cursor {<block-height.block-id.urb-state.u.o14>} (reorgs now forget orphaned points and rewind instead of halting)"]
     `this(state ext)
   ::  A -13 state's points carry no .seen (sur/urb): they were indexed
   ::  before a $point recorded which block it was last observed in.  They
@@ -543,7 +543,7 @@
           confidential.u.o13  attested.u.o13
           next-job.u.o13  sponsees.u.o13  declined.u.o13  own.u.o13
           synced.u.o13  ~
-          (migrated-origin num.block-id.urb-state.u.o13 now.bowl)  ~  ~
+          (migrated-origin block-height.block-id.urb-state.u.o13 now.bowl)  ~  ~
       ==
     `this(state ext)
   ::  A -12 state carries .publicizing, which no longer exists: the block
@@ -560,7 +560,7 @@
           confidential.u.o12  attested.u.o12
           next-job.u.o12  sponsees.u.o12  declined.u.o12  own.u.o12
           synced.u.o12  ~
-          (migrated-origin num.block-id.urb-state.u.o12 now.bowl)  ~  ~
+          (migrated-origin block-height.block-id.urb-state.u.o12 now.bowl)  ~  ~
       ==
     `this(state ext)
   =/  o11  (mole |.(;;(gw-state-11 nou)))
@@ -571,7 +571,7 @@
           confidential.u.o11  attested.u.o11
           next-job.u.o11  sponsees.u.o11  declined.u.o11  own.u.o11
           %.n  ~
-          (migrated-origin num.block-id.urb-state.u.o11 now.bowl)  ~  ~
+          (migrated-origin block-height.block-id.urb-state.u.o11 now.bowl)  ~  ~
       ==
     :_  this(state ext)
     ~[(watch-synced our.bowl)]
@@ -581,7 +581,7 @@
         indexing.o  best.o  inflight.o  confidential.o
         attested.o  next-job.o  sponsees.o  declined.o
         *own-custody  %.n  ~
-        (migrated-origin num.block-id.urb-state.o now.bowl)  ~  ~
+        (migrated-origin block-height.block-id.urb-state.o now.bowl)  ~  ~
     ==
   :_  this(state ext)
   ~[(watch-synced our.bowl)]
@@ -641,10 +641,10 @@
       ::  Expected when boot.sh is simply re-run (%causeway): debug.  A
       ::  user asking from the pane is told it was refused, and how to move.
       ::
-      ?.  ?&(=(0 num.block-id.urb-state) =(~ unv-ids.urb-state))
+      ?.  ?&(=(0 block-height.block-id.urb-state) =(~ unv-ids.urb-state))
         %-  %+  plog  ?:(?=(%user by.req) 2 0)
             :_  ~
-            leaf+"%gw-btc: %index-origin ignored: already indexing from {<start.origin>} ({<mode.origin>}, {<decided-by.origin>}); cursor {<num.block-id.urb-state>}; poke %gw-index-rewind to re-read from another block"
+            leaf+"%gw-btc: %index-origin ignored: already indexing from {<start.origin>} ({<mode.origin>}, {<decided-by.origin>}); cursor {<block-height.block-id.urb-state>}; poke %gw-index-rewind to re-read from another block"
         `this
       =/  start=(unit @ud)
         ?-  mode.req
@@ -657,7 +657,7 @@
         `this
       =.  origin  [mode.req u.start by.req now.bowl]
       ::  confirmations of the operator's own choice: debug only
-      ?.  ?&(synced ?=(^ best) (gte num.u.best u.start))
+      ?.  ?&(synced ?=(^ best) (gte block-height.u.best u.start))
         ~?  dbg  leaf+"%gw-btc: public index will start from block {<u.start>} ({<mode.req>}, decided by {<by.req>}) once the light client is synced"
         `this
       ~?  dbg  leaf+"%gw-btc: public index: starting from block {<u.start>} ({<mode.req>}, decided by {<by.req>})"
@@ -672,10 +672,10 @@
     ?:  ?=([%gw-index-rewind *] q.vase)
       ?>  =(our src):bowl
       =/  height  ;;(@ud +.q.vase)
-      ?:  |(=(0 height) (gth height +(num.block-id.urb-state)))
-        ~>  %slog.[2 leaf+"%gw-btc: %gw-index-rewind {<height>} refused: cursor is {<num.block-id.urb-state>}; name a block from 1 to one past the cursor"]
+      ?:  |(=(0 height) (gth height +(block-height.block-id.urb-state)))
+        ~>  %slog.[2 leaf+"%gw-btc: %gw-index-rewind {<height>} refused: cursor is {<block-height.block-id.urb-state>}; name a block from 1 to one past the cursor"]
         `this
-      ~?  dbg  leaf+"%gw-btc: public index: rewinding from {<num.block-id.urb-state>} to re-read from block {<height>} (verified identities kept)"
+      ~?  dbg  leaf+"%gw-btc: public index: rewinding from {<block-height.block-id.urb-state>} to re-read from block {<height>} (verified identities kept)"
       =.  urb-state  (start-index height urb-state)
       ?:  indexing  `this
       :_  this(indexing %.y)
@@ -815,7 +815,7 @@
     ::  indexed point, means there is something here to lose.
     ::
     =/  have-index=?
-      ?|  !=(0 num.block-id.urb-state)
+      ?|  !=(0 block-height.block-id.urb-state)
           !=(~ unv-ids.urb-state)
       ==
     ?:  have-index
@@ -823,7 +823,7 @@
       `this
     =/  start-urb  ;;((unit state:urb) !<((unit noun) vase))
     ?~  start-urb
-      ~?  dbg  leaf+"%gw-btc: indexing from block {<num.block-id:(state:urb default-urb-state)>}"
+      ~?  dbg  leaf+"%gw-btc: indexing from block {<block-height.block-id:(state:urb default-urb-state)>}"
       =.  urb-state  default-urb-state
       =.  indexing  &
       :_  this
@@ -865,11 +865,11 @@
     ::  indexed point, means there is something here to lose.
     ::
     =/  have-index=?
-      ?|  !=(0 num.block-id.urb-state)
+      ?|  !=(0 block-height.block-id.urb-state)
           !=(~ unv-ids.urb-state)
       ==
     ?:  have-index
-      ~>  %slog.[2 leaf+"%gw-btc: refusing %gw-index-from: an index already exists (cursor {<num.block-id.urb-state>}, {<~(wyt by unv-ids.urb-state)>} points); poke %gw-index-rewind to re-read, or nuke the agent to rebootstrap"]
+      ~>  %slog.[2 leaf+"%gw-btc: refusing %gw-index-from: an index already exists (cursor {<block-height.block-id.urb-state>}, {<~(wyt by unv-ids.urb-state)>} points); poke %gw-index-rewind to re-read, or nuke the agent to rebootstrap"]
       `this
     =/  start=@ud  !<(@ud vase)
     ::  Height 0 is the "did you mean to?" guard -- block 0 is the genesis
@@ -940,7 +940,7 @@
       [%x %ready ~]
     :^  ~  ~  %noun
     !>  :*  synced=synced
-            tip=?~(best ~ `num.u.best)
+            tip=?~(best ~ `block-height.u.best)
             indexing=indexing
         ==
     ::  The public-index scanner's progress, for a control pane.  Every
@@ -953,9 +953,9 @@
     ::
       [%x %scan ~]
     :^  ~  ~  %noun
-    !>  :*  cursor=num.block-id.urb-state
+    !>  :*  cursor=block-height.block-id.urb-state
             epoch=gw-epoch
-            tip=?~(best ~ `num.u.best)
+            tip=?~(best ~ `block-height.u.best)
             confirmations=block-confirmations
             batch=scan-batch
             indexing=indexing
@@ -1119,7 +1119,7 @@
     :_  this
     :~  :*  %pass  /blocks  %arvo  %k
             %lard  q.byk.bowl
-            (get-blocks urb-state num.u.best)
+            (get-blocks urb-state block-height.u.best)
         ==
     ==
   ::
@@ -1291,7 +1291,7 @@
       ~>  %slog.[2 leaf+"%gw-btc: no chain tip at launch; releasing {<(lent mine)>} verification slots (batch job {<job>})"]
       `this(inflight +:(split-batch job))
     :_  this
-    (verify-batch-cards q.byk.bowl now.bowl job mine num.u.best)
+    (verify-batch-cards q.byk.bowl now.bowl job mine block-height.u.best)
   ::
       ::  A batch's leak guard: release every slot the batch still holds,
       ::  with no verdict, exactly as +stuck-job-guard does for one ship.
@@ -1525,7 +1525,7 @@
       =/  [%khan %arow %.y %noun =vase]  sign-arvo
       =/  block-result
         !<  
-        [state:urb [(list [id:block:bitcoin effect:urb]) state:urb]]
+        [state:urb [(list [block-id:bc effect:urb]) state:urb]]
         vase
       =/  base-state  -.block-result
       =/  fx-and-state  +.block-result
@@ -1535,12 +1535,12 @@
       ::  and it will hit ++on-agent to get the udiff afterwards.
       =/  fx-ships=(set ship)
         %.  -.fx-and-state
-        |=  fx=(list [id:block:bitcoin effect:urb])
+        |=  fx=(list [block-id:bc effect:urb])
         ^-  (set ship)
         %-  silt
         %+  murn
           fx
-        |=  [id:block:bitcoin eu=effect:urb]
+        |=  [block-id:bc eu=effect:urb]
         ^-  (unit ship)
         ::  ignore %dns, %insc, %xfer effects
         ?.  ?=(%point -.eu)
@@ -1586,7 +1586,7 @@
         ::  as are the reasons +reconcile-block gives.
         %-  %+  plog  0
             :~  leaf+"%gw-btc: block batch discarded; retrying from the unchanged cursor"
-                leaf+"  cursor={<num.block-id.urb-state>}"
+                leaf+"  cursor={<block-height.block-id.urb-state>}"
                 leaf+"  confidential={<confidential>}"
                 leaf+"  (no reason logged above = a verifier result moved a tracked sat mid-batch)"
             ==
@@ -1651,7 +1651,7 @@
       %+  welp
         :~  (scan-again now.bowl urb-state best)
         ==
-      ?:  =(num.block-id.urb-state num.old-block-id)
+      ?:  =(block-height.block-id.urb-state block-height.old-block-id)
         ~
       :~  :*  %give  %fact  ~[/urb-state]  %urb-state
               !>((filter-snapshot urb-state confidential))
@@ -1784,7 +1784,7 @@
       =/  upd  p.u.u
       ?:  ?=(%new -.upd)
         =/  first=?  ?=(~ best)
-        =.  best  ``id:block:bc`[block-hash.upd block-height.upd]
+        =.  best  ``block-id:bc`[block-hash.upd block-height.upd]
         ?.  first  `this
         ::  the first tip since the sync: a virgin index may start now
         =^  cards  state  (maybe-start-index now.bowl)
@@ -1812,16 +1812,16 @@
       ::  and carry .best up.  So .best goes to the fork point here, which
       ::  is the highest block we know is on the main chain right now.
       ::
-      =/  fork=id:block:bc
+      =/  fork=block-id:bc
         [block-hash.last-common.upd block-height.last-common.upd]
       ::  Rollback ABOVE our cursor: every orphaned block is one the
       ::  scanner had not reached, so nothing we hold came from them and
       ::  there is nothing to forget or rewind.
       ::
-      ?:  (gth block-height.last-common.upd num.block-id.urb-state)
+      ?:  (gth block-height.last-common.upd block-height.block-id.urb-state)
         ::  nothing indexed was affected: debug
         %-  %+  plog  0
-            :~  leaf+"%gw-btc: chain reorg to {<block-height.last-common.upd>}, above our cursor {<num.block-id.urb-state>}"
+            :~  leaf+"%gw-btc: chain reorg to {<block-height.last-common.upd>}, above our cursor {<block-height.block-id.urb-state>}"
                 leaf+"  ({<(lent stale-branch.upd)>} blocks orphaned; nothing we have indexed came from them, continuing)"
             ==
         `this(best `fork)
@@ -1850,10 +1850,10 @@
       ::    chain in two and leave the scanner running at double rate
       ::    forever.  The rewind lands on the next tick, within ~s30.
       ::
-      =/  orphans=(set hax:block:bc)
+      =/  orphans=(set block-hash:bc)
         %-  silt
         %+  turn  stale-branch.upd
-        |=([* haz=@ux] `hax:block:bc`haz)
+        |=([* haz=@ux] `block-hash:bc`haz)
       =/  gone=(set ship)  (orphaned-points:uc urb-state orphans)
       =/  forgot
         (forget-points urb-state confidential attested inflight gone)
@@ -2025,7 +2025,7 @@
   =/  virgin=?
     ?&  synced
         !indexing
-        =(0 num.block-id.urb-state)
+        =(0 block-height.block-id.urb-state)
         =(~ unv-ids.urb-state)
     ==
   ?.  ?&(virgin ?=(^ best))
@@ -2041,7 +2041,7 @@
     ?:  ?=(%pending mode.origin)  `state
     ~>  %slog.[1 leaf+"%gw-btc: public index: synced but no start was chosen; waiting (poke %index-origin, or use the Gevulot pane)"]
     `state(origin [%pending 0 decided-by.origin now])
-  ?.  (gte num.u.best start.origin)
+  ?.  (gte block-height.u.best start.origin)
     `state
   ~?  dbg  leaf+"%gw-btc: public index: starting from block {<start.origin>} ({<mode.origin>}, decided by {<decided-by.origin>})"
   :_  %=  state
@@ -2191,12 +2191,12 @@
   ::  light client's answer, because it may have caught up without
   ::  telling us.  See +refresh-synced and +writ-drop-fate:lsa.
   ?.  synced
-    [%| (drop-writ our dom who %unsynced ?~(best 0 num.u.best))]
+    [%| (drop-writ our dom who %unsynced ?~(best 0 block-height.u.best))]
   ?~  best
     [%| (drop-writ our dom who %no-tip ~)]
   =/  need=@ud  (log-top-height u.sat)
-  ?.  (gte num.u.best need)
-    [%| (drop-writ our dom who %tip-below-log num.u.best need)]
+  ?.  (gte block-height.u.best need)
+    [%| (drop-writ our dom who %tip-below-log block-height.u.best need)]
   [%& u.sat]
 ::
 ::  +settle-verdict: act on a finished verification of .who
@@ -2520,12 +2520,12 @@
 ::    interval.
 ::
 ++  scan-again
-  |=  [now=@da st=state:urb tip=(unit id:block:bc)]
+  |=  [now=@da st=state:urb tip=(unit block-id:bc)]
   ^-  card
   =/  soon=?
     ?~  tip  |
-    ?:  (lth num.u.tip block-confirmations)  |
-    (lth num.block-id.st (sub num.u.tip block-confirmations))
+    ?:  (lth block-height.u.tip block-confirmations)  |
+    (lth block-height.block-id.st (sub block-height.u.tip block-confirmations))
   ::  Behind the tip: re-arm soon, not NOW.  A few seconds between batches
   ::  is where everything else on the ship gets to run (see +scan-batch);
   ::  over a day-long catch-up it costs minutes.
@@ -2562,16 +2562,16 @@
     (pure:m !>([urb-state [fx state]:uc]))
   =/  last-settled-block  (sub best-height block-confirmations)
   =/  stop
-    (min last-settled-block (add num.block-id.urb-state scan-batch))
-  =/  from  +(num.block-id.urb-state)
+    (min last-settled-block (add block-height.block-id.urb-state scan-batch))
+  =/  from  +(block-height.block-id.urb-state)
   ?:  (gth from stop)  (pure:m !>([urb-state [fx state]:uc]))
   ::  Every block of the batch is requested up front and fetched
   ::  concurrently by the light client, one peer per height (see
   ::  +fetch-blocks:lca); the batch costs its slowest download, not the
   ::  sum of them.  The timeout bounds the whole batch.
   ::
-  ;<  blocks=(map @ud block:bitcoin)  bind:m
-    %+  (set-timeout:strandio ,(map @ud block:bitcoin))  block-fetch-timeout
+  ;<  blocks=(map @ud [block-id:bc block:bc])  bind:m
+    %+  (set-timeout:strandio ,(map @ud [block-id:bc block:bc]))  block-fetch-timeout
     (fetch-blocks:lca our from stop)
   =/  i  from
   |-
@@ -2580,11 +2580,11 @@
     ::  routine progress; read it from the /x/scan peek instead
     ~?  dbg  [%gw-btc-scanned from=from to=(dec i) settled-tip=last-settled-block]
     (pure:m !>([urb-state [fx state]:uc]))
-  =/  =block:bitcoin  (~(got by blocks) i)
+  =/  block  (scan-block:uc (~(got by blocks) i))
   ::  Filter the block to urb-relevant txs, fill in the input values we
   ::  already track, and run the OP_RETURN scanner over the result.
   =/  revs-and-block  (find-block-reveals:uc block)
-  =.  uc  uc(hax.block-id.state hax.block)
+  =.  uc  uc(block-hash.block-id.state block-hash.block-id.block)
   =.  uc
     %-  handle-block:uc
     (apply-prevouts-and-urbify:uc +.revs-and-block -.revs-and-block)
@@ -2748,7 +2748,7 @@
 ::    filter scan across every block since.
 ::
 ++  start-claims
-  |=  [byk=desk now=@da fx=(list [id:block:bc effect:urb])]
+  |=  [byk=desk now=@da fx=(list [block-id:bc effect:urb])]
   ^-  [cards=(list card) jobs=(map ship inflight-writ) nxt=@ud]
   =/  jobs  inflight
   =/  nxt   next-job
@@ -2760,7 +2760,7 @@
   ?.  ?=([%claim *] eu)
     $(fx t.fx)
   =/  who=ship  who.eu
-  =/  height=@ud  num.-.i.fx
+  =/  height=@ud  block-height.-.i.fx
   =*  skip  $(fx t.fx)
   ::  a publication anyone could have paid for is nothing this operator
   ::  can act on, so these drops are debug -- except one we will now never
@@ -3113,12 +3113,12 @@
   ::  .synced first, for the reason given at the %jael-writ gate.
   =/  tip  best
   ?.  synced
-    [(refuse-anew our %unsynced ?~(tip 0 num.u.tip)) state]
+    [(refuse-anew our %unsynced ?~(tip 0 block-height.u.tip)) state]
   ?~  tip
     [(refuse-anew our %no-tip ~) state]
   =/  need=@ud  (log-top-height [our *pass cand])
-  ?.  (gte num.u.tip need)
-    [(refuse-anew our %tip-below-log num.u.tip need) state]
+  ?.  (gte block-height.u.tip need)
+    [(refuse-anew our %tip-below-log block-height.u.tip need) state]
   =/  base  (own-pass our now)
   ?~  base
     [(refuse-anew our %no-pass ~) state]
@@ -3133,7 +3133,7 @@
     [(refuse-anew our %name-mismatch ~) state]
   =/  job  next-job
   =/  sat=self-attestation:sa  [our u.pas cand]
-  :-  (anew-cards byk now job sat (self-known-public cand) num.u.tip)
+  :-  (anew-cards byk now job sat (self-known-public cand) block-height.u.tip)
   %=  state
     next-job     +(next-job)
     pending.own  `[job cand u.pas]
@@ -3443,7 +3443,7 @@
   ?.  =(block-id.base block-id.live)
     %-  %+  plog  0
         :~  leaf+"%gw-btc: block batch discarded: the cursor moved while it ran"
-            leaf+"  batch base={<num.block-id.base>}, live={<num.block-id.live>}"
+            leaf+"  batch base={<block-height.block-id.base>}, live={<block-height.block-id.live>}"
             leaf+"  (a reorg repair landed mid-batch; rescanning from the live cursor)"
         ==
     ~
@@ -3466,7 +3466,7 @@
   ?:  (any-forgotten base live)
     %-  %+  plog  0
         :~  leaf+"%gw-btc: block batch discarded: a point was forgotten while it ran"
-            leaf+"  cursor={<num.block-id.live>}"
+            leaf+"  cursor={<block-height.block-id.live>}"
             leaf+"  (a reorg orphaned evidence at or above the cursor; rescanning)"
         ==
     ~
@@ -3712,11 +3712,11 @@
   [%give %fact [/(scot %p ship)]~ %azimuth-udiffs !>(udiffs)]
 ::
 ++  fx-to-udiffs
-  |=  fx=(list [id:block:bitcoin effect:urb])
+  |=  fx=(list [block-id:bc effect:urb])
   ^-  udiffs:point:jael
   %+  murn
     fx
-  |=  [=id:block:bitcoin eu=effect:urb]
+  |=  [id=block-id:bc eu=effect:urb]
   ^-  (unit (pair ship udiff:point:jael))
   ?.  ?=(%point -.eu) :: only if this effect is a %point diff:urb
     ~

@@ -1,6 +1,6 @@
-/-  spider, bitcoin, urb
+/-  spider, bc=bitcoin-common, urb
 /+  gw=groundwire, b173=bip-b173,
-    scr=btc-script, strandio, btcio, bl=bitcoin
+    scr=bitcoin-script, strandio, btcio
 /=  unv-tests  /tests/unv
 ^-  thread:spider
 |=  args=vase
@@ -27,16 +27,16 @@
 ;<    *
     bind:m
   (mine-blocks-to-address:btcio req-to ~ address 100)
-;<    boc=(unit block:bl)
+;<    boc=(unit scan-block:urb)
     bind:m
   (get-block-by-hash:btcio req-to ~ i.u.mined)
 ?~  boc
   ~|  %failed-to-get-mined-block
   !!
-=/  tx=tx:bitcoin          (head txs.u.boc)
-=/  out=output:tx:bitcoin  (head os.tx)
+=/  tx=tx:bc                         (head txs.u.boc)
+=/  out=transaction-output:bc  (head outputs.tx)
 ::  XX does output need to be defined in /lib/groundwire?
-::       if we need some extra metadata beyond $output:tx:bitcoin
+::       if we need some extra metadata beyond $transaction-output:bitcoin-common
 ::       then we should have an $output:groundwire defined
 ::       in a new file /sur/groundwire
 =/  output=output:gw       (make-output:unv-tests kp `value.out ~)

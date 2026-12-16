@@ -32,7 +32,7 @@
 ::  uses this library for.
 ::
 /-  ord, urb
-/+  bscr=btc-script, ol=ord
+/+  bscr=bitcoin-script, ol=ord
 |%
 ++  encode
   =<  full

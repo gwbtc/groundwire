@@ -1,7 +1,5 @@
 # build
 dist-gw-btc
-# transitional shim; delete with the Makefile target after gwbtc/urbit#67
-dist-groundwire
 
 # python
 __pycache__/
@@ -23,3 +21,7 @@ testnet/run/
 # private artifact and a loaded gun (`gwmint.py broadcast <label>` will
 # send whatever is in it).
 ops/state-*.json
+
+# zig build
+.zig-cache
+zig-out
