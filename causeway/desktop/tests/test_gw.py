@@ -624,7 +624,7 @@ def test_restart_is_a_line_a_step(managed, monkeypatch, capsys):
     monkeypatch.setattr(commands, "_free_http_port", lambda port: port)
     assert cli.main(["restart"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        f"· Stopping ~{COMET}", "✓ stopped; the pier is untouched", f"· Starting ~{COMET}",
+        f"· Stopping ~{COMET}", "✓ stopped", f"· Starting ~{COMET}",
         f"✓ ~{COMET} is up at http://localhost:8080"]
 
 

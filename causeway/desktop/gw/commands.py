@@ -422,7 +422,7 @@ def _stop(ship: Ship) -> None:
         service.stop(ship)          # or the service manager may start it again
         info("not running")
     elif service.stop(ship):
-        good("stopped; the pier is untouched")
+        good("stopped")
     else:
         raise GwError(f"vere (pid {ship.king_pid()}) is still running and holds the pier; "
                       "do not start another comet on it")
