@@ -1037,12 +1037,17 @@ def test_a_test_mint_ends_with_a_feed_to_boot(minting, monkeypatch, capsys):
     assert layout.boot_feed(name).read_text().strip() == "0w3.feed"
     assert stat.S_IMODE(layout.boot_feed(name).stat().st_mode) == 0o600
     assert stat.S_IMODE((layout.mint_dir() / f"{name}-spawn.feed").stat().st_mode) == 0o600
-    assert f"gw start {name}" in capsys.readouterr().out and told.read_text().strip() == name
+    # the installer boots it next, so the hint would only show while it boots
+    assert "gw start" not in capsys.readouterr().out and told.read_text().strip() == name
     cfg = layout.ShipConfig.load(name)
     cfg.read_proof(layout.spawn_proof(name))
     assert (cfg.verified, cfg.sponsor, cfg.ames_port) == (False, "~" + COMET, 34543)
     with pytest.raises(SystemExit):
         cli.main(["mint", "--skip-attestation", "--fief", "nonsense"])
+    capsys.readouterr()
+    monkeypatch.delenv("GW_MINTED")
+    assert cli.main(["mint", "--skip-attestation"]) == 0
+    assert "gw start " in capsys.readouterr().out
 
 
 def test_a_mint_ends_after_finalize(minting, monkeypatch, capsys):
