@@ -387,7 +387,14 @@ def _ship_url(ship: Ship) -> str:
 # --------------------------------------------------------------------- stop --
 
 def cmd_stop(args) -> int:
-    _stop(_booted_ship(args.comet))
+    if args.comet:
+        _stop(_booted_ship(args.comet))
+        return 0
+    running = _ships(running=True)
+    if not running:
+        info("no comet is running")
+    for name in running:
+        _stop(Ship(ShipConfig.load(name)))
     return 0
 
 

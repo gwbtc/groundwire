@@ -585,15 +585,22 @@ def test_restart_stops_and_starts_the_same_ship(managed, capsys):
     assert cli.main(["restart"]) == 0
     assert did == [("stop", COMET), ("start", COMET)] and up == {COMET}
     up.add(OTHER)
-    for cmd in ("stop", "restart"):
-        with pytest.raises(SystemExit):
-            cli.main([cmd])
-        err = capsys.readouterr().err.splitlines()
-        assert [ln for ln in err if ln][1:] == sorted([COMET, OTHER])
-    assert cli.main(["stop", "~" + OTHER]) == 0 and cli.main(["stop"]) == 0 and up == set()
     with pytest.raises(SystemExit):
-        cli.main(["stop"])
-    assert "no comet is running" in capsys.readouterr().err
+        cli.main(["restart"])
+    err = capsys.readouterr().err.splitlines()
+    assert [ln for ln in err if ln][1:] == sorted([COMET, OTHER])
+    assert cli.main(["stop", "~" + OTHER]) == 0 and up == {COMET}
+    assert cli.main(["stop"]) == 0 and up == set()
+    capsys.readouterr()
+    assert cli.main(["stop"]) == 0
+    assert "no comet is running" in capsys.readouterr().out
+
+
+def test_stop_with_no_comet_named_stops_every_comet(managed):
+    up, did = managed
+    up.add(OTHER)
+    assert cli.main(["stop"]) == 0
+    assert up == set() and sorted(did) == sorted([("stop", COMET), ("stop", OTHER)])
 
 
 def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
