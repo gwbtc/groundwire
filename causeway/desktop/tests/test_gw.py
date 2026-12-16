@@ -50,6 +50,10 @@ def test_ship_toml_round_trip(root):
     assert back.verified is True and back.sponsor_verified is False
     assert back.extra == {"note": 'quoted "text"'}
     assert back.patp == "~" + COMET
+    assert back.restart is False                # a reboot leaves a comet stopped unless it says so
+    cfg.restart = True
+    cfg.save()
+    assert layout.ShipConfig.load(COMET).restart is True
 
 
 def test_ship_toml_names_the_ship_and_nothing_on_this_machine(root):
@@ -57,7 +61,7 @@ def test_ship_toml_names_the_ship_and_nothing_on_this_machine(root):
     p = root / "piers" / COMET / "ship.toml"
     data = layout._read_toml(p)
     assert set(data) == {"urbit-id", "verified", "groundwire-id", "sponsor-urbit-id", "sponsor-groundwire-id",
-                         "http-port", "ames-port", "loom", "peer-discovery"}
+                         "http-port", "ames-port", "loom", "peer-discovery", "restart"}
     assert data["urbit-id"] == "~" + COMET
     assert str(root) not in p.read_text() and "#" not in p.read_text()
 
@@ -399,6 +403,36 @@ def test_systemd_unit_text_names_the_pier_and_restarts(root, monkeypatch):
     assert str(ship.pier) in text and "--http-port 8081" in text and "-p 34567" in text
     assert f"ConditionPathExists={ship.pier}/.urb" in text
     assert "-c " not in text and "-G " not in text          # the restart form, never a boot
+
+
+def test_systemd_enables_only_a_ship_that_restarts(root, monkeypatch):
+    ran = []
+    monkeypatch.setattr(service, "kind", lambda: "systemd")
+    monkeypatch.setattr(service, "_run", lambda a, **k: ran.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(service, "_unit_path", lambda ship: root / "unit.service")
+    for restart, verb in ((False, "disable"), (True, "enable")):
+        ran.clear()
+        service.install(Ship(layout.ShipConfig(name=COMET, restart=restart)))
+        assert [a[-2] for a in ran if a[-1] == service.unit_name(Ship(layout.ShipConfig(name=COMET)))] == [verb]
+
+
+def test_launchd_loads_at_login_only_a_ship_that_restarts(root, monkeypatch):
+    monkeypatch.setattr(service, "kind", lambda: "launchd")
+    monkeypatch.setattr(service.Path, "home", lambda: root / "home")
+    monkeypatch.setattr(service, "_run", lambda a, **k: subprocess.CompletedProcess(a, 0, "", ""))
+    agent = root / "home" / "Library" / "LaunchAgents" / f"me.groundwire.{COMET}.plist"
+    idle = root / "var" / "launchd" / f"me.groundwire.{COMET}.plist"
+    cfg = layout.ShipConfig(name=COMET)
+    service.install(Ship(cfg))
+    assert idle.exists() and not agent.exists() and not service.restarts(Ship(cfg))
+    cfg.restart = True
+    service.install(Ship(cfg))
+    assert agent.exists() and not idle.exists() and service.restarts(Ship(cfg))
+    cfg.restart = False
+    service.install(Ship(cfg))
+    assert idle.exists() and not agent.exists()
+    service.forget(Ship(cfg))
+    assert not idle.exists() and not agent.exists()
 
 
 # ------------------------------------------------------- the pier's vere --

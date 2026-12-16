@@ -148,6 +148,7 @@ class ShipConfig:
     ames_port: int = 0              # 0 = let vere pick
     loom: int = DEFAULT_LOOM
     peer_discovery: bool = True
+    restart: bool = False           # start again after a reboot
     extra: dict = field(default_factory=dict)
     home: Path | None = None        # a pier gw did not make, wherever it is; never saved
 
@@ -199,6 +200,7 @@ class ShipConfig:
             "ames-port": self.ames_port,
             "loom": self.loom,
             "peer-discovery": self.peer_discovery,
+            "restart": self.restart,
             **self.extra,
         }
         tmp = self.path.with_suffix(".tmp")
@@ -225,7 +227,8 @@ class ShipConfig:
                 self.sponsor_verified = _one_dot(v)
             elif k == "sponsor_urbit_id":
                 self.sponsor = v
-            elif k in ("urbit_id", "verified", "http_port", "ames_port", "loom", "peer_discovery"):
+            elif k in ("urbit_id", "verified", "http_port", "ames_port", "loom", "peer_discovery",
+                       "restart"):
                 setattr(self, k, v)
             else:
                 self.extra[key] = v

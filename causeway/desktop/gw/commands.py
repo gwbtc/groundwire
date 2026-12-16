@@ -362,8 +362,11 @@ def _summary(ship: Ship) -> None:
     print("gw status   how your comet is doing")
     print("gw stop     stop your comet")
     print("gw start    start it again")
-    print("Your comet restarts by itself after a reboot" if service.restarts(ship)
-          else "Your comet does not restart by itself after a reboot")
+    if service.restarts(ship):
+        print("Your comet starts again by itself after a reboot")
+    elif service.kind() != "detached":
+        print("To start your comet again by itself after a reboot, set `restart = true`")
+        print(f"in {ship.cfg.path} and run `gw restart`")
 
     heading("What you can do")
     for what, path in APPS:
@@ -429,7 +432,7 @@ def cmd_status(args) -> int:
     kv("Pier", ship.pier)
     kv("Log", d["log"])
     kv("Vere", 'pid %s' % (d['king'] or d['serf']) if d['running'] else 'not running')
-    kv("Restarts by itself", "yes" if service.restarts(ship) else "no")
+    kv("Starts after a reboot", "yes" if service.restarts(ship) else "no")
     if d.get("event_log_age_s") is not None:
         kv("Event log", f"{d['event_log_age_s']}s since the last write")
     if d["running"] and d.get("answers"):
