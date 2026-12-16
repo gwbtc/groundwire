@@ -187,12 +187,12 @@ truncated pill fails late and confusingly.
 ### 3.3 the tcp-sidecar
 
 **Do not build this by hand any more.** `tcp-sidecar` ships in the same
-release tarball as `gw-vere`, `gw-base.pill`, `comet_miner` and
-`gw-onboard`, for all three targets:
+release tarball as `gw-vere`, `gw-base.pill` and `comet_miner`, for all
+three targets:
 
 ```sh
 tar xzf groundwire-linux-x86_64.tar.gz    # or -linux-aarch64, -macos-aarch64
-# -> tcp-sidecar, alongside gw-vere / gw-base.pill / comet_miner / gw-onboard
+# -> tcp-sidecar, alongside gw-vere / gw-base.pill / comet_miner
 ```
 
 Both release lanes build it: `groundwire-build.yml` (bleeding-edge,
@@ -241,9 +241,7 @@ cd <this repo>
 make groundwire        # -> dist-groundwire/ : groundwire/* + vendor deps
 ```
 
-`make groundwire` is a pure copy step. `make build` additionally creates a
-venv and pip-installs pyinstaller for `gw-onboard`, which you do not need
-here — use `make groundwire`.
+`make groundwire` is a pure copy step.
 
 **Strip `doc/` before you ship the desk.** `make groundwire` copies
 `groundwire/*` wholesale, including this file. A desk builds marks from its

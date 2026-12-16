@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-gw-onboard.py — Groundwire comet onboarding script
+causeway.py — Groundwire comet onboarding script
 
 Generates a random @q master ticket, derives a taproot address,
 watches Bitcoin Core for funding, mines a comet with the correct tweak,
-boots it, and directs the user to the spv-wallet interface.
+boots it, and directs the user to the wallet interface.
 """
 
 import argparse
@@ -137,7 +137,7 @@ _ZIG_TARGET = _detect_zig_target()
 # In frozen builds, binaries live alongside the executable in the same directory.
 # In dev, they're in the zig build output trees.
 if getattr(sys, "frozen", False):
-    # PyInstaller build (gw-onboard's world): binaries beside the executable.
+    # PyInstaller build: binaries beside the executable.
     _BIN_DIR = os.path.dirname(os.path.abspath(sys.executable))
     COMET_MINER_BIN = os.path.join(_BIN_DIR, "comet_miner")
     VERE_BIN = os.path.join(_BIN_DIR, "gw-vere")
@@ -686,7 +686,7 @@ def spawn_change_possible(utxo_value: int, fee_rate: int) -> bool:
 # =========================================================================
 #
 #  An invite is 32 random bytes.  They seed a BIP-32 wallet (raw seed, the
-#  way spv-wallet treats a %q seed: no BIP-39 step), whose first BIP-86
+#  way the wallet treats a %q seed: no BIP-39 step), whose first BIP-86
 #  address the inviter funds.  The hex string carries a version byte, the
 #  32 bytes and a checksum, and it IS the money: whoever holds it can spend
 #  the UTXO.  The invitee's Causeway derives the same wallet, spends that
@@ -1604,9 +1604,9 @@ def _hoon_rub(a: int, b: int) -> tuple[int, int]:
 def derive_taproot_address(seed_bytes: bytes) -> str:
     """
     Derive the first taproot receiving address (m/86'/1'/0'/0/0)
-    from raw seed bytes, matching what spv-wallet does for @q seeds.
+    from raw seed bytes, matching what the wallet does for @q seeds.
 
-    spv-wallet's seed-to-bytes for %q uses raw atom bytes directly
+    The wallet's seed-to-bytes for %q uses raw atom bytes directly
     as the BIP-32 seed (no BIP-39 mnemonic/PBKDF2 step).
     """
     root = bip32.HDKey.from_seed(seed_bytes, version=NETWORKS["main"]["xprv"])
@@ -2868,7 +2868,7 @@ def boot_comet(
     print("  │  When the boot finishes, type +code in the dojo         │")
     print("  │  to get your login code.                                │")
     print("  │                                                          │")
-    print(f"  │  Wallet UI: {url + '/spv-wallet':<46s}│")
+    print(f"  │  Wallet UI: {url + '/groundwire/wallet/simple':<46s}│")
     print(f"  │  Home:      {url + '/':<46s}│")
     print("  └──────────────────────────────────────────────────────────┘")
     print()
@@ -2877,7 +2877,7 @@ def boot_comet(
 
     # Try to open browser
     with contextlib.suppress(Exception):
-        webbrowser.open(f"{url}/spv-wallet")
+        webbrowser.open(f"{url}/groundwire/wallet/simple")
 
     # Replace this process with vere
     cmd = [vere_bin, "-w", pier_name, "-B", pill, "-G", feed, "--http-port", str(port)]
