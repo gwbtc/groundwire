@@ -240,9 +240,9 @@ def armillary(ctx: Context) -> str | None:
 
 
 def _gall_installed(ctx: Context, dude: str, limit: int = 900, every: int = 5) -> bool:
-    """Wait for "gall: installing %<dude>" in the ship's log, as gw-onboard
-    waited on a line in vere's output.  Gall prints it when it first builds
-    the agent from a desk; for a pill desk that is during the bootstrap.
+    """Wait for "gall: installing %<dude>" in the ship's log.  Gall prints
+    it when it first builds the agent from a desk; for a pill desk that is
+    during the bootstrap.
     The log grows across restarts, so a line from an earlier start counts.
     False after *limit* seconds or if vere dies."""
     line = f"gall: installing %{dude}".encode()

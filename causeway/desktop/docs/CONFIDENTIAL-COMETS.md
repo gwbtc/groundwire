@@ -74,7 +74,7 @@ Skip the reveal. The attestation is still committed on-chain (it's hashed into t
 
 - Causeway emits a `comet.proof.json` file alongside the usual boot feed.
 - The proof contains everything a verifier needs to reconstruct the tapleaf hash and verify it hashes into the commit output's taproot key.
-- The ship ingests `proof.json` post-boot (via `causeway import-proof` or the in-ship `%spv-wallet` agent) and stores it in Ames self-attestation state.
+- The ship ingests `proof.json` post-boot (via `causeway import-proof`) and stores it in Ames self-attestation state.
 - When a peer contacts the ship for the first time, the ship presents `(attestation_bytes, proof)`. The peer verifies: `TapTweak(internal_pubkey, merkle_root) == commit_output_xonly_key`, then checks the commit tx is confirmed on Bitcoin.
 
 The signer only ever sees a standard P2TR key-path spend. Every Bitcoin wallet can sign that.
@@ -175,7 +175,6 @@ Verification (off-chain):
 
 - Desktop Causeway generates the proof file and saves it locally.
 - `gw-vere` accepts a `--proof` CLI flag that saves the file into `~/.groundwire/<patp>.proof.json` (no further consumption yet).
-- `%spv-wallet` has a new `+import-proof` generator that stashes the proof in agent state.
 
 **Not yet implemented** (out of scope for this pass):
 
@@ -185,9 +184,9 @@ Verification (off-chain):
 
 Until that lands, confidential comets are locally valid but not network-discoverable. The feed atom alone is enough for the runtime to boot and claim the identity; the proof is preserved for later.
 
-## Sponsor attestations (reveal still required)
+## Sponsor operations
 
-Sponsor-side ops (a star adopting a fief, rejecting an escape, detaching a child) still require a reveal: other ships need to discover the attestation from an arbitrary indexer (urb-watcher) without a prior peer connection. Desktop Causeway does **not** support these. Use the in-ship `%spv-wallet` app instead, which has the seed in hot-wallet state and can sign script-path spends.
+The kelvin-9 protocol retired on-chain sponsor operations (a star adopting a fief, rejecting an escape, detaching a child). A comet names its sponsor in its committed snapshot, and the sponsor accepts by forwarding its packets, so no sponsor-side transaction exists to reveal. What remains is comet-side state updates (sponsor, fief, key, breach), and `causeway rekey` builds those.
 
 ## The proof-backup problem
 
