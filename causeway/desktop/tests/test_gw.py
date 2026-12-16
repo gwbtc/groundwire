@@ -50,6 +50,10 @@ def test_ship_toml_round_trip(root):
     assert back.verified is True and back.sponsor_verified is False
     assert back.extra == {"note": 'quoted "text"'}
     assert back.patp == "~" + COMET
+    assert back.restart is False                # a reboot leaves a comet stopped unless it says so
+    cfg.restart = True
+    cfg.save()
+    assert layout.ShipConfig.load(COMET).restart is True
 
 
 def test_ship_toml_names_the_ship_and_nothing_on_this_machine(root):
@@ -57,7 +61,7 @@ def test_ship_toml_names_the_ship_and_nothing_on_this_machine(root):
     p = root / "piers" / COMET / "ship.toml"
     data = layout._read_toml(p)
     assert set(data) == {"urbit-id", "verified", "groundwire-id", "sponsor-urbit-id", "sponsor-groundwire-id",
-                         "http-port", "ames-port", "loom", "peer-discovery"}
+                         "http-port", "ames-port", "loom", "peer-discovery", "restart"}
     assert data["urbit-id"] == "~" + COMET
     assert str(root) not in p.read_text() and "#" not in p.read_text()
 
@@ -401,6 +405,36 @@ def test_systemd_unit_text_names_the_pier_and_restarts(root, monkeypatch):
     assert "-c " not in text and "-G " not in text          # the restart form, never a boot
 
 
+def test_systemd_enables_only_a_ship_that_restarts(root, monkeypatch):
+    ran = []
+    monkeypatch.setattr(service, "kind", lambda: "systemd")
+    monkeypatch.setattr(service, "_run", lambda a, **k: ran.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(service, "_unit_path", lambda ship: root / "unit.service")
+    for restart, verb in ((False, "disable"), (True, "enable")):
+        ran.clear()
+        service.install(Ship(layout.ShipConfig(name=COMET, restart=restart)))
+        assert [a[-2] for a in ran if a[-1] == service.unit_name(Ship(layout.ShipConfig(name=COMET)))] == [verb]
+
+
+def test_launchd_loads_at_login_only_a_ship_that_restarts(root, monkeypatch):
+    monkeypatch.setattr(service, "kind", lambda: "launchd")
+    monkeypatch.setattr(service.Path, "home", lambda: root / "home")
+    monkeypatch.setattr(service, "_run", lambda a, **k: subprocess.CompletedProcess(a, 0, "", ""))
+    agent = root / "home" / "Library" / "LaunchAgents" / f"me.groundwire.{COMET}.plist"
+    idle = root / "var" / "launchd" / f"me.groundwire.{COMET}.plist"
+    cfg = layout.ShipConfig(name=COMET)
+    service.install(Ship(cfg))
+    assert idle.exists() and not agent.exists() and not service.restarts(Ship(cfg))
+    cfg.restart = True
+    service.install(Ship(cfg))
+    assert agent.exists() and not idle.exists() and service.restarts(Ship(cfg))
+    cfg.restart = False
+    service.install(Ship(cfg))
+    assert idle.exists() and not agent.exists()
+    service.forget(Ship(cfg))
+    assert not idle.exists() and not agent.exists()
+
+
 # ------------------------------------------------------- the pier's vere --
 
 FAKE_VERE = """#!/bin/sh
@@ -551,15 +585,22 @@ def test_restart_stops_and_starts_the_same_ship(managed, capsys):
     assert cli.main(["restart"]) == 0
     assert did == [("stop", COMET), ("start", COMET)] and up == {COMET}
     up.add(OTHER)
-    for cmd in ("stop", "restart"):
-        with pytest.raises(SystemExit):
-            cli.main([cmd])
-        err = capsys.readouterr().err.splitlines()
-        assert [ln for ln in err if ln][1:] == sorted([COMET, OTHER])
-    assert cli.main(["stop", "~" + OTHER]) == 0 and cli.main(["stop"]) == 0 and up == set()
     with pytest.raises(SystemExit):
-        cli.main(["stop"])
-    assert "no comet is running" in capsys.readouterr().err
+        cli.main(["restart"])
+    err = capsys.readouterr().err.splitlines()
+    assert [ln for ln in err if ln][1:] == sorted([COMET, OTHER])
+    assert cli.main(["stop", "~" + OTHER]) == 0 and up == {COMET}
+    assert cli.main(["stop"]) == 0 and up == set()
+    capsys.readouterr()
+    assert cli.main(["stop"]) == 0
+    assert "no comet is running" in capsys.readouterr().out
+
+
+def test_stop_with_no_comet_named_stops_every_comet(managed):
+    up, did = managed
+    up.add(OTHER)
+    assert cli.main(["stop"]) == 0
+    assert up == set() and sorted(did) == sorted([("stop", COMET), ("stop", OTHER)])
 
 
 def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
@@ -583,8 +624,24 @@ def test_restart_is_a_line_a_step(managed, monkeypatch, capsys):
     monkeypatch.setattr(commands, "_free_http_port", lambda port: port)
     assert cli.main(["restart"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        f"· Stopping ~{COMET}", "✓ stopped; the pier is untouched", f"· Starting ~{COMET}",
+        f"· Stopping ~{COMET}", "✓ stopped", f"· Starting ~{COMET}",
         f"✓ ~{COMET} is up at http://localhost:8080"]
+
+
+def test_a_restart_keeps_its_port_through_time_wait():
+    import socket
+    from gw import commands
+    with socket.socket() as srv:
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("0.0.0.0", 0))
+        port = srv.getsockname()[1]
+        srv.listen()
+        assert commands._free_http_port(port) != port               # a comet is on it
+        cli = socket.create_connection(("127.0.0.1", port))
+        conn, _ = srv.accept()
+        conn.close()                                                # the server closes first,
+        cli.close()                                                 # so its side waits
+    assert commands._free_http_port(port) == port
 
 
 def test_a_ship_that_never_booted_cannot_be_stopped(managed):
@@ -996,12 +1053,17 @@ def test_a_test_mint_ends_with_a_feed_to_boot(minting, monkeypatch, capsys):
     assert layout.boot_feed(name).read_text().strip() == "0w3.feed"
     assert stat.S_IMODE(layout.boot_feed(name).stat().st_mode) == 0o600
     assert stat.S_IMODE((layout.mint_dir() / f"{name}-spawn.feed").stat().st_mode) == 0o600
-    assert f"gw start {name}" in capsys.readouterr().out and told.read_text().strip() == name
+    # the installer boots it next, so the hint would only show while it boots
+    assert "gw start" not in capsys.readouterr().out and told.read_text().strip() == name
     cfg = layout.ShipConfig.load(name)
     cfg.read_proof(layout.spawn_proof(name))
     assert (cfg.verified, cfg.sponsor, cfg.ames_port) == (False, "~" + COMET, 34543)
     with pytest.raises(SystemExit):
         cli.main(["mint", "--skip-attestation", "--fief", "nonsense"])
+    capsys.readouterr()
+    monkeypatch.delenv("GW_MINTED")
+    assert cli.main(["mint", "--skip-attestation"]) == 0
+    assert "gw start " in capsys.readouterr().out
 
 
 def test_a_mint_ends_after_finalize(minting, monkeypatch, capsys):

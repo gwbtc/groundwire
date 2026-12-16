@@ -281,7 +281,7 @@ def build_parser() -> Parser:
     s.add_argument("--detached", action="store_true",
                    help="a plain background process that does not restart by itself")
 
-    command("stop", "stop a comet", ship=True)
+    command("stop", "stop a comet", ship=True, detail="with no comet named, stops every comet")
     command("restart", "stop a comet and start it again", ship=True)
     command("comets", "list your comets")
     command("ships", "list your comets").set_defaults(cmd="comets")         # its old name

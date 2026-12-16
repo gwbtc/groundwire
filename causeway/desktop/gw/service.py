@@ -3,7 +3,10 @@
 systemd on Linux (a system unit as root, a user unit otherwise), launchd on
 macOS.  ``Restart=always`` / ``KeepAlive`` is the whole supervisor: the %mach
 light client reconnects on its own, so nothing has to clear peers after a
-crash any more, and a reboot brings the ship back.  Where there is no
+crash any more.  A reboot brings the ship back only when its ship.toml
+says ``restart = true``: otherwise the unit is left disabled (systemd), or
+the plist lives under var/launchd, where launchd does not look at login.
+Where there is no
 service manager (a container, a locked-down account) the ship runs as a
 plain detached process, as before.
 """
@@ -17,7 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .layout import GW_DIR
+from .layout import GW_DIR, var_dir
 from .ship import Ship
 
 
@@ -50,8 +53,30 @@ def _unit_path(ship: Ship) -> Path:
     return Path.home() / ".config" / "systemd" / "user" / f"{unit_name(ship)}.service"
 
 
+def _label(ship: Ship) -> str:
+    return f"me.groundwire.{ship.name}"
+
+
+def _agent_path(ship: Ship) -> Path:
+    """Where launchd finds the plist at login."""
+    return Path.home() / "Library" / "LaunchAgents" / f"{_label(ship)}.plist"
+
+
+def _idle_path(ship: Ship) -> Path:
+    """Where a plist waits for `gw start`, out of launchd's sight at login."""
+    return var_dir() / "launchd" / f"{_label(ship)}.plist"
+
+
 def _plist_path(ship: Ship) -> Path:
-    return Path.home() / "Library" / "LaunchAgents" / f"me.groundwire.{ship.name}.plist"
+    return _agent_path(ship) if ship.cfg.restart else _idle_path(ship)
+
+
+def _plist_paths(ship: Ship) -> list[Path]:
+    return [p for p in (_agent_path(ship), _idle_path(ship)) if p.exists()]
+
+
+def _bootout(ship: Ship) -> None:
+    _run(["launchctl", "bootout", f"gui/{os.getuid()}/{_label(ship)}"])
 
 
 def install(ship: Ship) -> str:
@@ -86,14 +111,16 @@ LimitNOFILE=65536
 WantedBy={"multi-user.target" if os.geteuid() == 0 else "default.target"}
 """)
         _run(["systemctl"] + _user_flag() + ["daemon-reload"])
-        _run(["systemctl"] + _user_flag() + ["enable", unit_name(ship)])
-        if os.geteuid() != 0:
+        _run(["systemctl"] + _user_flag() + ["enable" if ship.cfg.restart else "disable", unit_name(ship)])
+        if ship.cfg.restart and os.geteuid() != 0:
             _run(["loginctl", "enable-linger", os.environ.get("USER", "")])
     elif k == "launchd":
         p = _plist_path(ship)
         p.parent.mkdir(parents=True, exist_ok=True)
+        # the other place, from before ship.toml said otherwise
+        (_idle_path(ship) if ship.cfg.restart else _agent_path(ship)).unlink(missing_ok=True)
         plist = {
-            "Label": f"me.groundwire.{ship.name}",
+            "Label": _label(ship),
             "ProgramArguments": argv,
             "WorkingDirectory": str(ship.pier.parent),
             # only while the pier is there: a deleted ship must not be
@@ -116,9 +143,8 @@ def start(ship: Ship) -> str:
         if r.returncode != 0:
             raise RuntimeError(f"systemctl start failed: {r.stderr.strip() or r.stdout.strip()}")
     elif k == "launchd":
-        dom = f"gui/{os.getuid()}"
-        _run(["launchctl", "bootout", dom, str(_plist_path(ship))])
-        r = _run(["launchctl", "bootstrap", dom, str(_plist_path(ship))])
+        _bootout(ship)
+        r = _run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(_plist_path(ship))])
         if r.returncode != 0:
             raise RuntimeError(f"launchctl bootstrap failed: {r.stderr.strip() or r.stdout.strip()}")
     else:
@@ -132,8 +158,8 @@ def stop(ship: Ship) -> bool:
     k = kind()
     if k == "systemd" and _unit_path(ship).exists():
         _run(["systemctl"] + _user_flag() + ["stop", unit_name(ship)])
-    elif k == "launchd" and _plist_path(ship).exists():
-        _run(["launchctl", "bootout", f"gui/{os.getuid()}", str(_plist_path(ship))])
+    elif k == "launchd" and _plist_paths(ship):
+        _bootout(ship)
     return ship.terminate()
 
 
@@ -145,14 +171,18 @@ def forget(ship: Ship) -> None:
         _unit_path(ship).unlink(missing_ok=True)
         _run(["systemctl"] + _user_flag() + ["daemon-reload"])
     elif k == "launchd":
-        _run(["launchctl", "bootout", f"gui/{os.getuid()}", str(_plist_path(ship))])
-        _plist_path(ship).unlink(missing_ok=True)
+        _bootout(ship)
+        for p in _plist_paths(ship):
+            p.unlink()
 
 
 def restarts(ship: Ship) -> bool:
-    """Whether the ship comes back by itself after a crash or a reboot."""
+    """Whether the ship comes back by itself after a reboot."""
     k = kind()
-    return (k == "systemd" and _unit_path(ship).exists()) or (k == "launchd" and _plist_path(ship).exists())
+    if k == "systemd" and _unit_path(ship).exists():
+        r = _run(["systemctl"] + _user_flag() + ["is-enabled", unit_name(ship)])
+        return r.stdout.strip() == "enabled"
+    return k == "launchd" and _agent_path(ship).exists()
 
 
 def state(ship: Ship) -> str:
@@ -160,9 +190,9 @@ def state(ship: Ship) -> str:
     if k == "systemd" and _unit_path(ship).exists():
         r = _run(["systemctl"] + _user_flag() + ["is-active", unit_name(ship)])
         return f"systemd {unit_name(ship)}: {r.stdout.strip() or 'unknown'}"
-    if k == "launchd" and _plist_path(ship).exists():
-        r = _run(["launchctl", "print", f"gui/{os.getuid()}/me.groundwire.{ship.name}"])
-        return f"launchd me.groundwire.{ship.name}: {'loaded' if r.returncode == 0 else 'not loaded'}"
+    if k == "launchd" and _plist_paths(ship):
+        r = _run(["launchctl", "print", f"gui/{os.getuid()}/{_label(ship)}"])
+        return f"launchd {_label(ship)}: {'loaded' if r.returncode == 0 else 'not loaded'}"
     return "no service unit (plain background process)"
 
 

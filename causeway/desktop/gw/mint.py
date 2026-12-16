@@ -66,11 +66,13 @@ def mint(args) -> int:
         good("Confirmed")
 
     # the installer and boot.sh start what was minted, and other ships may
-    # be stopped: tell them which
+    # be stopped: tell them which.  only a bare `gw mint` says how to boot it,
+    # since under them the terminal is busy booting it already
     if os.environ.get("GW_MINTED"):
         Path(os.environ["GW_MINTED"]).write_text(name + "\n")
-    info("To boot it:")
-    info(f"  gw start {name}")
+    else:
+        info("To boot it:")
+        info(f"  gw start {name}")
     return 0
 
 

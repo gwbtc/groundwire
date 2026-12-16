@@ -324,8 +324,12 @@ def _free_http_port(port: int) -> int:
     import socket
     for p in range(port, port + 50):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            # bind as vere does, on every address with SO_REUSEADDR: the
+            # connections a stopped comet closed linger in TIME_WAIT on its
+            # port for a minute, and they stop a plain bind but not vere's
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                s.bind(("127.0.0.1", p))
+                s.bind(("0.0.0.0", p))
             except OSError:
                 continue
             return p
@@ -362,8 +366,11 @@ def _summary(ship: Ship) -> None:
     print("gw status   how your comet is doing")
     print("gw stop     stop your comet")
     print("gw start    start it again")
-    print("Your comet restarts by itself after a reboot" if service.restarts(ship)
-          else "Your comet does not restart by itself after a reboot")
+    if service.restarts(ship):
+        print("Your comet starts again by itself after a reboot")
+    elif service.kind() != "detached":
+        print("To start your comet again by itself after a reboot, set `restart = true`")
+        print(f"in {ship.cfg.path} and run `gw restart`")
 
     heading("What you can do")
     for what, path in APPS:
@@ -384,7 +391,14 @@ def _ship_url(ship: Ship) -> str:
 # --------------------------------------------------------------------- stop --
 
 def cmd_stop(args) -> int:
-    _stop(_booted_ship(args.comet))
+    if args.comet:
+        _stop(_booted_ship(args.comet))
+        return 0
+    running = _ships(running=True)
+    if not running:
+        info("no comet is running")
+    for name in running:
+        _stop(Ship(ShipConfig.load(name)))
     return 0
 
 
@@ -408,7 +422,7 @@ def _stop(ship: Ship) -> None:
         service.stop(ship)          # or the service manager may start it again
         info("not running")
     elif service.stop(ship):
-        good("stopped; the pier is untouched")
+        good("stopped")
     else:
         raise GwError(f"vere (pid {ship.king_pid()}) is still running and holds the pier; "
                       "do not start another comet on it")
@@ -429,7 +443,7 @@ def cmd_status(args) -> int:
     kv("Pier", ship.pier)
     kv("Log", d["log"])
     kv("Vere", 'pid %s' % (d['king'] or d['serf']) if d['running'] else 'not running')
-    kv("Restarts by itself", "yes" if service.restarts(ship) else "no")
+    kv("Starts after a reboot", "yes" if service.restarts(ship) else "no")
     if d.get("event_log_age_s") is not None:
         kv("Event log", f"{d['event_log_age_s']}s since the last write")
     if d["running"] and d.get("answers"):
