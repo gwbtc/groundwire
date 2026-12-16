@@ -21,7 +21,7 @@ const desk_dir = "gw-btc";
 // %node holds the bitcoin data model; bump the commit when it changes
 // there. `-Dnode=<path>` builds against a local checkout instead
 const node_url = "https://github.com/gwbtc/node";
-const node_commit = "f6d3a5177a3dcf40a4e77272d66b711f72ecd0ff";
+const node_commit = "7fe5b9d92f6e347ee4bcec3b5c69100559eca433";
 const node_paths = [_][]const u8{
     "lib/bip/b173.hoon",
     "lib/bitcoin/compact-block-filters.hoon",
