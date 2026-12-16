@@ -324,8 +324,12 @@ def _free_http_port(port: int) -> int:
     import socket
     for p in range(port, port + 50):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            # bind as vere does, on every address with SO_REUSEADDR: the
+            # connections a stopped comet closed linger in TIME_WAIT on its
+            # port for a minute, and they stop a plain bind but not vere's
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                s.bind(("127.0.0.1", p))
+                s.bind(("0.0.0.0", p))
             except OSError:
                 continue
             return p

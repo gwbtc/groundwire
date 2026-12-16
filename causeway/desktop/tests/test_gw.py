@@ -628,6 +628,22 @@ def test_restart_is_a_line_a_step(managed, monkeypatch, capsys):
         f"✓ ~{COMET} is up at http://localhost:8080"]
 
 
+def test_a_restart_keeps_its_port_through_time_wait():
+    import socket
+    from gw import commands
+    with socket.socket() as srv:
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("0.0.0.0", 0))
+        port = srv.getsockname()[1]
+        srv.listen()
+        assert commands._free_http_port(port) != port               # a comet is on it
+        cli = socket.create_connection(("127.0.0.1", port))
+        conn, _ = srv.accept()
+        conn.close()                                                # the server closes first,
+        cli.close()                                                 # so its side waits
+    assert commands._free_http_port(port) == port
+
+
 def test_a_ship_that_never_booted_cannot_be_stopped(managed):
     up, did = managed
     new = "marzod-marzod-marzod-marzod"
