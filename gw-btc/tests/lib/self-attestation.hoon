@@ -12,8 +12,8 @@
 ::  key-path custody move.  Real secp is used via cric/taproot, exactly
 ::  as tests/lib/gw-btc-pass does.
 ::
-/-  bitcoin, ord, urb, sa=self-attestation
-/+  *test, sal=self-attestation, cc=gw-btc-pass, tr=taproot, bc=bitcoin
+/-  bc=bitcoin-common, ord, urb, sa=self-attestation
+/+  *test, sal=self-attestation, cc=gw-btc-pass, tr=bitcoin-taproot, bcu=bitcoin-utils
 =>
 |%
 ++  secp  secp256k1:secp:crypto
@@ -24,30 +24,34 @@
   ^-  @ux
   %-  compress-point:secp
   (mul-point-scalar:secp g:domain:curve:secp k)
-::  +p2tr-spk: a P2TR scriptPubKey (OP_1 PUSH32 q)
+::  +p2tr-spk: a P2TR scriptPubKey (OP_1 PUSH32 q), in wire order
 ::
 ++  p2tr-spk
   |=  q=@ux
-  ^-  hexb:bitcoin
-  [34 `@ux`(can 3 ~[[32 q] [2 0x5120]])]
+  ^-  hexb:bc
+  (byts-to-hexb:bcu [34 `@ux`(can 3 ~[[32 q] [2 0x5120]])])
+::
+::  $out: an output as [script-pubkey value], the order these tests write
+::
++$  out  [spk=hexb:bc value=@ud]
 ::  +state-out: the sat-carrying output committing .snap under .ikey
 ::
 ++  state-out
   |=  [ikey=@ux snap=snapshot:sa value=@ud]
-  ^-  output:tx:bitcoin
+  ^-  out
   [(p2tr-spk (state-key:cc ikey snap)) value]
 ::
-++  keypath-wit  `(list hexb:bitcoin)`~[[64 0x0]]
+++  keypath-wit  `(list hexb:bc)`~[[64 0x0]]
 ::
 ++  mk-input
-  |=  [=txid:ord pos=@ud wit=(list hexb:bitcoin)]
-  ^-  inputw:tx:bitcoin
-  [wit txid pos [4 0xffff.ffff] ~ ~]
+  |=  [=txid:ord pos=@ud wit=(list hexb:bc)]
+  ^-  transaction-input:bc
+  [txid pos [0 0x0] 0xffff.ffff wit]
 ::
 ++  mk-tx
-  |=  [id=@ux is=(list inputw:tx:bitcoin) os=(list output:tx:bitcoin)]
+  |=  [id=@ux is=(list transaction-input:bc) os=(list out)]
   ^-  tx:bc
-  [id is os 0 1 ~]
+  [id 0x1 0 is (turn os |=(o=out `transaction-output:bc`[value.o spk.o])) 0]
 ::
 ++  got-check
   |=  [v=verdict:sa name=cord]
@@ -106,7 +110,7 @@
 ++  open0       ^-(opening:sa [ikey0 snap0 `spawn-open])
 ::
 ::  start (funding) tx: output 0 holds the spawn sat.
-++  start-out  ^-(output:tx:bitcoin [(p2tr-spk (mk-ikey 5)) 10.000])
+++  start-out  ^-(out [(p2tr-spk (mk-ikey 5)) 10.000])
 ++  start-tx   (mk-tx start-id ~[(mk-input 0x9999 0 ~)] ~[start-out])
 ::
 ::  entry 0: spends the spawn sat, commits snap0.
@@ -114,7 +118,7 @@
 ++  c0-tx   (mk-tx c0-id ~[(mk-input start-id 0 ~)] ~[c0-out])
 ::
 ::  entry 1: key-path custody move to an ordinary P2TR tip (no opening).
-++  tip-out  ^-(output:tx:bitcoin [(p2tr-spk (output-pubkey:tr ikey1 ~)) 9.000])
+++  tip-out  ^-(out [(p2tr-spk (output-pubkey:tr ikey1 ~)) 9.000])
 ++  c1-tx    (mk-tx c1-id ~[(mk-input c0-id 0 keypath-wit)] ~[tip-out])
 ::
 ++  chain
@@ -145,7 +149,7 @@
 ::
 ++  ikey2     (mk-ikey 29)
 ++  c2-id     0x4e4e.4e4e
-++  tip2-out  ^-(output:tx:bitcoin [(p2tr-spk (output-pubkey:tr ikey2 ~)) 8.500])
+++  tip2-out  ^-(out [(p2tr-spk (output-pubkey:tr ikey2 ~)) 8.500])
 ++  c2-tx     (mk-tx c2-id ~[(mk-input c1-id 0 keypath-wit)] ~[tip2-out])
 ++  txl3      ^-((list tx:bc) ~[c0-tx c1-tx c2-tx])
 ++  chain3
@@ -199,7 +203,7 @@
 ::    Nothing is checked against it; it exists to be filtered against a
 ::    reorg's orphan list.
 ::
-++  tip-hax  ^-(hax:block:bitcoin 0xb10c.b10c)
+++  tip-hax  ^-(block-hash:bc 0xb10c.b10c)
 ::
 ++  run
   |=  [sat=self-attestation:sa txl=(list tx:bc) tracked=(unit anchor:sa)]
@@ -407,9 +411,9 @@
   ::  64-byte witness -- must fail key-path at entry 2.
   ::
   =/  c2-id  0x4d4d.4d4d
-  =/  witness-script=hexb:bitcoin  [64 (rap 3 (reap 64 0x51))]
-  =/  p2wsh=hexb:bitcoin
-    [34 `@ux`(can 3 ~[[32 (shax dat.witness-script)] [2 0x2000]])]
+  =/  witness-script=hexb:bc  [64 (rap 3 (reap 64 0x51))]
+  =/  p2wsh=hexb:bc
+    (byts-to-hexb:bcu [34 `@ux`(can 3 ~[[32 (shax dat.witness-script)] [2 0x2000]])])
   ::  entry 1: key-path move landing in the P2WSH output
   ::
   =/  m-c1  (mk-tx c1-id ~[(mk-input c0-id 0 keypath-wit)] ~[[p2wsh 9.000]])

@@ -36,11 +36,12 @@ See the onboarding directory for elaboration on the boot process and additional 
 
 To bring up a Groundwire confidential comet from scratch — build the runtime and the pill, mint an identity with Causeway, boot the ship, install the desks, sync a Bitcoin light client and verify a peer — follow [`ops/doc/OPERATIONS.md`](ops/doc/OPERATIONS.md). It carries the known-good timings and the failure modes that have cost the most time.
 
-The `vendor` directory holds the libraries the `%gw-btc` desk takes from other desks. `make gw-btc` copies them in beside the desk's own files and writes the result to `dist-gw-btc/`. To install it:
+`build.zig` assembles the desk in `zig-out/`: the files in `gw-btc/`, the Bitcoin types and libraries from [`gwbtc/node`](https://github.com/gwbtc/node) at the commit `node_commit` pins, and the files `vendor/` holds from other desks. Change a Bitcoin type in `gwbtc/node` first, then bump `node_commit`. To install the desk on a ship:
 
 1. `|new-desk %gw-btc`
 2. `|mount %gw-btc`
-3. `make gw-btc`
-4. `$ cp -r dist-gw-btc/* path/to/zod/gw-btc/`
-5. `|commit %gw-btc`
-6. `|install our %gw-btc`
+3. `$ zig build -Ddesk=path/to/zod/gw-btc`
+4. `|commit %gw-btc`
+5. `|install our %gw-btc`
+
+`zig build -Dnode=path/to/node` builds against a local `gwbtc/node` checkout instead of the pinned commit.

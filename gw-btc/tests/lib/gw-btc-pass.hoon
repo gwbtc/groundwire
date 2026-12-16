@@ -5,7 +5,7 @@
 ::  BIP-340 tagged hashes.  Any change here is a protocol change.
 ::
 /-  ord, sa=self-attestation
-/+  *test, cc=gw-btc-pass, taproot, btc=bitcoin, bcu=bitcoin-utils
+/+  *test, cc=gw-btc-pass, taproot=bitcoin-taproot, bcu=bitcoin-utils
 |%
 ++  spawn  ^-  sont:ord  [txid=0x1234.5678.9abc.def0 vout=1 off=0]
 ++  seed   0xdead.beef
@@ -115,20 +115,20 @@
   ==
 ::
 ++  test-publication-roundtrip-small
-  =/  payload=hexb:btc  [4 0xcafe.babe]
+  =/  payload=byts  [4 0xcafe.babe]
   %+  expect-eq
-    !>(`(unit [kel=@ud payload=hexb:btc])``[9 payload])
+    !>(`(unit [kel=@ud payload=byts])``[9 payload])
     !>((parse-publication:cc (publication-script:cc payload)))
 ::
 ++  test-publication-roundtrip-pushdata
-  =/  payload=hexb:btc  [100 (fil 3 100 0xab)]
+  =/  payload=byts  [100 (fil 3 100 0xab)]
   %+  expect-eq
-    !>(`(unit [kel=@ud payload=hexb:btc])``[9 payload])
+    !>(`(unit [kel=@ud payload=byts])``[9 payload])
     !>((parse-publication:cc (publication-script:cc payload)))
 ::
 ++  test-publication-rejects-garbage
   %+  expect-eq
-    !>(*(unit [kel=@ud payload=hexb:btc]))
+    !>(*(unit [kel=@ud payload=byts]))
     !>((parse-publication:cc [5 0x6a.6a6a.6a6a]))
 ::  ------------------------------------------------------------------
 ::  Publication payload BYTE ORDER.
@@ -159,7 +159,7 @@
   ==
 ::
 ++  c3-onchain-opret
-  ^-  hexb:btc
+  ^-  byts
   :-  263
   0x6a.0375.7262.0109.4cfe.01e0.d7b1.e431.8330.b6a4.cbf6.1189.b748.431a.
     2f0d.b8d5.2c9d.5a33.a360.b913.daec.f231.3fac.2b1c.523e.5eb8.af73.6889.
@@ -225,9 +225,9 @@
   %+  turn  `(list @ud)`~[1 75 76 77 254 255 256 269 511 512 1.023 1.024]
   |=  n=@ud
   ^-  tang
-  =/  payload=hexb:btc  [n (fil 3 n 0xab)]
+  =/  payload=byts  [n (fil 3 n 0xab)]
   %+  expect-eq
-    !>(`(unit [kel=@ud payload=hexb:btc])``[9 payload])
+    !>(`(unit [kel=@ud payload=byts])``[9 payload])
     !>((parse-publication:cc (publication-script:cc payload)))
 ::
 ::  what the encoder cannot express it must CRASH on, never emit
@@ -251,14 +251,14 @@
 ++  test-publication-rejects-non-push-opcodes
   =/  bad
     |=  [opc=@ux n=@ud]
-    ^-  hexb:btc
+    ^-  byts
     %-  cat:byt:bcu
     ~[[4 0x6a02.6777] [1 0x1] [1 9] [1 opc] [n (fil 3 n 0xab)]]
   ;:  weld
-    (expect-eq !>(*(unit [kel=@ud payload=hexb:btc])) !>((parse-publication:cc (bad 0x4e 78))))
-    (expect-eq !>(*(unit [kel=@ud payload=hexb:btc])) !>((parse-publication:cc (bad 0xff 255))))
+    (expect-eq !>(*(unit [kel=@ud payload=byts])) !>((parse-publication:cc (bad 0x4e 78))))
+    (expect-eq !>(*(unit [kel=@ud payload=byts])) !>((parse-publication:cc (bad 0xff 255))))
     ::  0x4d with a two-byte length that does not match the tail
-    (expect-eq !>(*(unit [kel=@ud payload=hexb:btc])) !>((parse-publication:cc (bad 0x4d 77))))
+    (expect-eq !>(*(unit [kel=@ud payload=byts])) !>((parse-publication:cc (bad 0x4d 77))))
   ==
 ::  THE SPLIT.  "Not a Groundwire output" and "a Groundwire output we
 ::  cannot read" must be DIFFERENT answers.  They were the same one:
@@ -277,11 +277,11 @@
 ++  test-publication-envelope-tells-ours-from-unreadable
   =/  bad
     |=  [opc=@ux n=@ud]
-    ^-  hexb:btc
+    ^-  byts
     %-  cat:byt:bcu
     ~[[4 0x6a02.6777] [1 0x1] [1 9] [1 opc] [n (fil 3 n 0xab)]]
   ::  a 6-byte OP_RETURN that is not ours: right length, wrong tag
-  =/  alien  `hexb:btc`[6 0x6a02.1122.0109]
+  =/  alien  `byts`[6 0x6a02.1122.0109]
   ;:  weld
     ::  OURS, and unreadable.  0x4e is not a push opcode this codec
     ::  emits; 0x4d 77 is a length that lies about its own tail.
@@ -299,8 +299,8 @@
     ::  The filter is TOTAL.  Every output of every transaction in every
     ::  block reaches it, including scripts far too short to slice -- so
     ::  it must answer, not crash.
-    (expect !>(!(publication-envelope:cc `hexb:btc`[3 0x6a.0267])))
-    (expect !>(!(publication-envelope:cc `hexb:btc`[0 0x0])))
+    (expect !>(!(publication-envelope:cc `byts`[3 0x6a.0267])))
+    (expect !>(!(publication-envelope:cc `byts`[0 0x0])))
   ==
 ::  ------------------------------------------------------------------
 ::  Golden vector "pushdata2-fief" (/vectors/gw-kelvin-9.json).
@@ -349,7 +349,7 @@
   ==
 ::
 ++  v2-payload
-  ^-  hexb:btc
+  ^-  byts
   :-  241
   0x1.a0e3.3114.5747.9fff.278e.2403.f7bc.63ea.0959.f035.7775.0b02.
     ace8.9c0d.8c49.b2b1.a9d3.dd20.bd57.7528.bf4f.6cfc.3a69.95f2.
@@ -363,7 +363,7 @@
     b06c.28e4.a35f.1bd7.924e.0ac6.817d.39f5.b06c.682c.9046.541d
 ::
 ++  v2-script
-  ^-  hexb:btc
+  ^-  byts
   :-  249
   0x6a.0267.7701.094c.f101.a0e3.3114.5747.9fff.278e.2403.f7bc.63ea.
     0959.f035.7775.0b02.ace8.9c0d.8c49.b2b1.a9d3.dd20.bd57.7528.
@@ -410,7 +410,7 @@
         start-height=778.000
     ==
   %+  expect-eq
-    !>  ^-  hexb:btc
+    !>  ^-  byts
         :-  41
         0x6a.0267.7701.0922.0142.7fe5.77df.56ef.80e2.af6c.2133.2034.af96.
         9a05.d8e1.bd79.35f1.ac68.642c.9020.be17
@@ -483,7 +483,7 @@
     b213.d4c7.79ee.0649.1c4f.ff3e.8eae.2863
 ::
 ++  fp-script
-  ^-  hexb:btc
+  ^-  byts
   :-  569
   0x6a.0267.7701.094d.3002.0180.b81e.4371.75f4.f97f.e248.3270.cf3b.
     a69e.9005.5f73.57b7.20c0.8ace.d9c0.9824.1b9b.3add.0dd2.7b55.

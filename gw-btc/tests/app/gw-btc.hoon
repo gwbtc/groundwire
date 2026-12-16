@@ -6,7 +6,7 @@
 ::  a negative Jael verdict -- a valid ship whose sponsorship we refuse
 ::  must not be snubbed.
 ::
-/-  urb, sa=self-attestation, ord, bitcoin, lc=light-client
+/-  urb, sa=self-attestation, ord, bc=bitcoin-common, lc=bitcoin-client
 /+  *test, cc=gw-btc-pass, lsa=self-attestation, ol=ord, uc=urb-core
 /=  gw-btc  /app/gw-btc
 =>
@@ -267,7 +267,7 @@
 ::
 ++  legacy-13-state
   ^-  *
-  :*  :*  `id:block:bitcoin`[0xdead.beef 961.100]  :: block-id
+  :*  :*  `block-id:bc`[0xdead.beef 961.100]  :: block-id
           *sont-map:ord                            :: sont-map
           *insc-ids:ord                            :: insc-ids
           (malt ~[[`ship`~wes legacy-13-point]])   :: unv-ids
@@ -288,8 +288,8 @@
 ::
 ++  anew-result
   |=  [ok=? who=ship]
-  ^-  [result:sa hexb:bitcoin]
-  :_  *hexb:bitcoin
+  ^-  [result:sa hexb:bc]
+  :_  *hexb:bc
   :*  [who ok ~]
       ?.  ok  ~
       :-  ~
@@ -383,8 +383,8 @@
   ^-  sign-arvo
   :^  %khan  %arow  %.y
   :-  %noun
-  !>  ^-  [result:sa hexb:bitcoin]
-  :_  *hexb:bitcoin
+  !>  ^-  [result:sa hexb:bc]
+  :_  *hexb:bc
   [[who %.n (turn bad |=(c=cord `check:sa`[c %.n]))] ~ 0]
 ::  ---------------------------------------------------------------------
 ::  fixtures for a verdict that PASSED and is refused LOCALLY
@@ -407,8 +407,8 @@
   ^-  sign-arvo
   :^  %khan  %arow  %.y
   :-  %noun
-  !>  ^-  [result:sa hexb:bitcoin]
-  :_  *hexb:bitcoin
+  !>  ^-  [result:sa hexb:bc]
+  :_  *hexb:bc
   [[who %.y ~] pt 0]
 ::  a sat index in which .tip-sont already belongs to a DIFFERENT comet
 ::
@@ -501,7 +501,7 @@
   ^-  sign-arvo
   :^  %khan  %arow  %.y
   :-  %noun
-  !>  ^-  [state:urb [(list [id:block:bitcoin effect:urb]) state:urb]]
+  !>  ^-  [state:urb [(list [block-id:bc effect:urb]) state:urb]]
   =/  base=state:urb
     :*  [0xdead.beef 961.100]
         peer-sont-map
@@ -554,11 +554,11 @@
 ::  the khan sign +get-blocks delivers: [base [fx result]]
 ::
 ++  blocks-sign
-  |=  fx=(list [id:block:bitcoin effect:urb])
+  |=  fx=(list [block-id:bc effect:urb])
   ^-  sign-arvo
   :^  %khan  %arow  %.y
   :-  %noun
-  !>  ^-  [state:urb [(list [id:block:bitcoin effect:urb]) state:urb]]
+  !>  ^-  [state:urb [(list [block-id:bc effect:urb]) state:urb]]
   =/  st  `state:urb`[[0xdead.beef 961.100] ~ ~ ~]
   [st [fx st]]
 --
@@ -717,7 +717,7 @@
   =^  cards  agent  (~(on-poke agent bowl0) %gw-index-from !>(`@ud`961.055))
   =/  bid  (peek-noun (~(on-peek agent bowl0) /x/block-id))
   ;:  weld
-    (expect-eq !>(`id:block:bitcoin`[0x0 961.054]) !>(;;(id:block:bitcoin bid)))
+    (expect-eq !>(`block-id:bc`[0x0 961.054]) !>(;;(block-id:bc bid)))
     ::  and the block timer is armed immediately
     (expect-eq !>(1) !>((lent (app-cards cards))))
   ==
@@ -788,7 +788,7 @@
   =/  scn  (peek-noun (~(on-peek agent bowl0) /x/scan))
   ;:  weld
     ::  nothing moved ...
-    (expect-eq !>(`id:block:bitcoin`[0x0 0]) !>(;;(id:block:bitcoin bid)))
+    (expect-eq !>(`block-id:bc`[0x0 0]) !>(;;(block-id:bc bid)))
     ::  ... synced, NOT indexing ...
     (expect-eq !>(`*`[%.y [~ 963.150] %.n]) !>(`*`rdy))
     ::  ... no timer (only the /best-block watch the transition opens),
@@ -812,7 +812,7 @@
   =/  rdy  (peek-noun (~(on-peek agent bowl0) /x/ready))
   =/  scn  (peek-noun (~(on-peek agent bowl0) /x/scan))
   ;:  weld
-    (expect-eq !>(`id:block:bitcoin`[0x0 963.103]) !>(;;(id:block:bitcoin bid)))
+    (expect-eq !>(`block-id:bc`[0x0 963.103]) !>(;;(block-id:bc bid)))
     (expect-eq !>(`*`[%.y [~ 963.150] %.y]) !>(`*`rdy))
     (expect-eq !>(1) !>((lent (app-cards cards))))
     (expect-eq !>(%from-epoch) !>((scan-origin-mode scn)))
@@ -832,7 +832,7 @@
   =/  bid  (peek-noun (~(on-peek agent bowl0) /x/block-id))
   =/  scn  (peek-noun (~(on-peek agent bowl0) /x/scan))
   ;:  weld
-    (expect-eq !>(`id:block:bitcoin`[0x0 0]) !>(;;(id:block:bitcoin bid)))
+    (expect-eq !>(`block-id:bc`[0x0 0]) !>(;;(block-id:bc bid)))
     (expect-eq !>(~[best-watch]) !>((app-cards cards)))
     (expect-eq !>(%from-epoch) !>((scan-origin-mode scn)))
   ==
@@ -849,7 +849,7 @@
     (~(on-agent agent bowl0) /is-synced (synced-sign &))
   =/  bid  (peek-noun (~(on-peek agent bowl0) /x/block-id))
   ;:  weld
-    (expect-eq !>(`id:block:bitcoin`[0x0 961.054]) !>(;;(id:block:bitcoin bid)))
+    (expect-eq !>(`block-id:bc`[0x0 961.054]) !>(;;(block-id:bc bid)))
     (expect-eq !>(~[best-watch]) !>((app-cards cards)))
   ==
 ::  Bootstrap is one-shot: a second poke must not silently rewind the
@@ -861,7 +861,7 @@
   =^  cards  agent  (~(on-poke agent bowl0) %gw-index-from !>(`@ud`700.000))
   =/  bid  (peek-noun (~(on-peek agent bowl0) /x/block-id))
   ;:  weld
-    (expect-eq !>(`id:block:bitcoin`[0x0 961.054]) !>(;;(id:block:bitcoin bid)))
+    (expect-eq !>(`block-id:bc`[0x0 961.054]) !>(;;(block-id:bc bid)))
     (expect-eq !>(~) !>((app-cards cards)))
   ==
 ::  UPGRADE.  Revisions before the light-client port carried a leading
@@ -883,8 +883,8 @@
   ;:  weld
     ::  the index survived the migration intact
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xdead.beef 943.140]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xdead.beef 943.140]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
     ::  ... and the ONLY card is the /is-synced subscription the readiness
     ::  gate needs.  +on-init issues it for a fresh install; an upgraded
     ::  ship would otherwise never have one, .synced would stay %.n, and
@@ -900,8 +900,8 @@
   =^  *      agent  (~(on-load agent bowl0) ~(on-save agent bowl0))
   ;:  weld
     %+  expect-eq
-      !>  `id:block:bitcoin`[0x0 961.054]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0x0 961.054]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
     (expect-eq !>((silt ~[~wes])) !>(;;((set ship) (peek-noun (~(on-peek agent bowl0) /x/declined)))))
   ==
 ::
@@ -1229,8 +1229,8 @@
     ::  urb-state came through
     ::
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xdead.beef 961.100]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xdead.beef 961.100]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
     ::  .declined sits three fields PAST the one we removed; if the tail
     ::  had shifted it would be empty (or the cast would have taken the
     ::  wrong branch entirely)
@@ -1252,8 +1252,8 @@
   =^  cards  agent  (~(on-load agent bowl0) !>(legacy-10-state))
   ;:  weld
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xdead.beef 943.140]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xdead.beef 943.140]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
     (expect-eq !>(`custody-log:sa`~) !>(;;(custody-log:sa (peek-noun (~(on-peek agent bowl0) /x/custody)))))
     (expect-eq !>(~[synced-watch]) !>((app-cards cards)))
   ==
@@ -1289,8 +1289,8 @@
   ::  a second bootstrap, at a DIFFERENT height, must still be refused
   =^  *  agent  (~(on-poke agent bowl0) %gw-index-from !>(`@ud`700.000))
   %+  expect-eq
-    !>  `id:block:bitcoin`[0x0 961.054]
-    !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+    !>  `block-id:bc`[0x0 961.054]
+    !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
 ::
 ::  ... and the guard holds even for an agent whose flag says otherwise:
 ::  a populated index is refused on its own evidence.
@@ -1302,8 +1302,8 @@
   =^  *  agent  (~(on-load agent bowl0) !>(legacy-10-state))
   =^  *  agent  (~(on-poke agent bowl0) %gw-index-from !>(`@ud`700.000))
   %+  expect-eq
-    !>  `id:block:bitcoin`[0xdead.beef 943.140]
-    !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+    !>  `block-id:bc`[0xdead.beef 943.140]
+    !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
 ::
 ::  ---------------------------------------------------------------------
 ::  CHAIN REORGS  (Phase 6.5; repaired rather than halted since
@@ -1401,7 +1401,7 @@
   ^-  sign-arvo
   :^  %khan  %arow  %.y
   :-  %noun
-  !>  ^-  [state:urb [(list [id:block:bitcoin effect:urb]) state:urb]]
+  !>  ^-  [state:urb [(list [block-id:bc effect:urb]) state:urb]]
   =/  base=state:urb    [[0xdead.beef 961.100] ~ ~ reorg-ids]
   =/  result=state:urb  [[0xb.10c4 961.102] ~ ~ reorg-ids]
   [base [~ result]]
@@ -1443,8 +1443,8 @@
     ::  the cursor rewound to the FORK POINT, so the scanner walks the
     ::  winning branch from 961.099 on the next tick
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xf0.0000 961.098]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xf0.0000 961.098]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
   ==
 ::
 ::  A reorg that orphaned blocks none of our points came from forgets
@@ -1466,8 +1466,8 @@
     ::  no cards: nothing was un-known, so nobody is told anything
     (expect-eq !>(~) !>((app-cards cards)))
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xf0.0000 961.098]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xf0.0000 961.098]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
   ==
 ::
 ::  A fork point ABOVE the cursor is harmless: every orphaned block is one
@@ -1488,8 +1488,8 @@
     ::  them, and a point is not forgotten on a coincidence of hashes we
     ::  never scanned.
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xdead.beef 961.100]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xdead.beef 961.100]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
     (expect-eq !>((silt ~[`ship`~des ~nec ~lex])) !>((indexed-ships agent)))
     (expect-eq !>(~) !>((app-cards cards)))
   ==
@@ -1548,7 +1548,7 @@
     (expect-eq !>(repaired) !>((indexed-ships agent)))
     ::  and the cursor is not dragged forward onto the losing branch
     ::
-    (expect-eq !>(961.098) !>(num.block-id.st))
+    (expect-eq !>(961.098) !>(block-height.block-id.st))
     ::  the batch is discarded and retried from the unchanged cursor,
     ::  with no %urb-state fact published for it
     ::
@@ -1582,8 +1582,8 @@
     (expect-eq !>((silt ~[`ship`peer ~des ~nec ~lex])) !>((indexed-ships agent)))
     ::  the cursor is where the halt left it
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xdead.beef 961.100]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xdead.beef 961.100]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
     ::  /x/ready is three fields now; there is no halt to report
     %+  expect-eq
       !>  [synced=%.y tip=`961.100 indexing=%.y]
@@ -2194,8 +2194,8 @@
     (expect-eq !>(`(unit @ux)`~) !>((seen-of got)))
     ::  the fields around it did not shift
     %+  expect-eq
-      !>  `id:block:bitcoin`[0xdead.beef 961.100]
-      !>  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+      !>  `block-id:bc`[0xdead.beef 961.100]
+      !>  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
     (expect-eq !>((silt ~[~wes])) !>(;;((set ship) (peek-noun (~(on-peek agent bowl0) /x/declined)))))
     %+  expect-eq
       !>  [synced=%.y tip=`961.100 indexing=%.y]
@@ -2254,15 +2254,15 @@
   =^  *  agent
     (~(on-poke agent bowl0) %noun !>([%index-origin %from-epoch 0 %user]))
   =^  c-sync  agent  (~(on-agent agent bowl0) /is-synced (synced-sign &))
-  =/  bid0  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+  =/  bid0  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
   =^  c-tip  agent  (~(on-agent agent bowl0) /best-block (new-block-sign 963.150))
-  =/  bid1  ;;(id:block:bitcoin (peek-noun (~(on-peek agent bowl0) /x/block-id)))
+  =/  bid1  ;;(block-id:bc (peek-noun (~(on-peek agent bowl0) /x/block-id)))
   ;:  weld
     (expect-eq !>(~[best-watch]) !>((app-cards c-sync)))
     ::  nothing can start without a tip ...
-    (expect-eq !>(`id:block:bitcoin`[0x0 0]) !>(bid0))
+    (expect-eq !>(`block-id:bc`[0x0 0]) !>(bid0))
     ::  ... and it starts on the first one: cursor one below the epoch, timer armed
-    (expect-eq !>(`id:block:bitcoin`[0x0 963.103]) !>(bid1))
+    (expect-eq !>(`block-id:bc`[0x0 963.103]) !>(bid1))
     (expect !>(?=([[%pass [%timer ~] %arvo %b %wait *] ~] (app-cards c-tip))))
   ==
 ::
@@ -2376,10 +2376,10 @@
   ^-  sign-arvo
   :^  %khan  %arow  %.y
   :-  %noun
-  !>  ^-  (list [ship result:sa hexb:bitcoin])
+  !>  ^-  (list [ship result:sa hexb:bc])
   %+  turn  outs
   |=  [who=ship bad=(list cord)]
-  [who [[who %.n (turn bad |=(c=cord `check:sa`[c %.n]))] ~ 0] *hexb:bitcoin]
+  [who [[who %.n (turn bad |=(c=cord `check:sa`[c %.n]))] ~ 0] *hexb:bc]
 ::
 ++  card-wire
   |=  c=card:agent:gall

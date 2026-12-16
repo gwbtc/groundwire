@@ -1,5 +1,5 @@
 /-  urb
-/+  *ord, uc=urb-core, *test, *mip, urb-encoder, gw=groundwire, bip32, b173=bip-b173, rpc=json-rpc, scr=btc-script, strandio, btcio, bc=bitcoin
+/+  *ord, uc=urb-core, *test, *mip, urb-encoder, gw=groundwire, bip32, b173=bip-b173, rpc=json-rpc, scr=bitcoin-script, strandio, btcio
 =*  raws  raws:gw
 |%
 ++  make-unv-script

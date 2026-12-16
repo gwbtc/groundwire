@@ -8,8 +8,9 @@
 ::  fact from fixed vectors.  Transactions are looked up by [height txid]
 ::  (never bare txid), and tip liveness is decided by a BIP-158 compact
 ::  filter scan from the tip block up to the chain tip.  Node facts carry
-::  $bitcoin-common shapes; the fetch layer converts them to $tx:bitcoin.
-::  No Bitcoin node or Gall mock is needed.
+::  the node's own $transaction and $block, in wire byte order, and the
+::  fetch layer passes them through.  No Bitcoin node or Gall mock is
+::  needed.
 ::
 ::  TWO THINGS THIS FILE EXISTS TO PIN, both of which shipped broken and
 ::  made confidential comets 100% non-functional against real mainnet:
@@ -26,10 +27,11 @@
 ::       the flip has TWO halves that must move together -- see
 ::       +test-spent-tip-is-not-masked-by-byte-order.
 ::
-/-  bitcoin, ord, urb, sa=self-attestation, lc=light-client, bcm=bitcoin-common
-/+  *test, lca=lc-attestation, lsa=self-attestation, tr=taproot, bc=bitcoin,
-    cc=gw-btc-pass, b-fil=compact-block-filters, strandio, libstrand=strand,
-    ul=urb-core, ol=ord, bcu=bitcoin-utils
+/-  bc=bitcoin-common, ord, urb, sa=self-attestation, lc=bitcoin-client
+/+  *test, lca=lc-attestation, lsa=self-attestation, tr=bitcoin-taproot,
+    cc=gw-btc-pass, b-fil=bitcoin-compact-block-filters, strandio,
+    libstrand=strand, ul=urb-core, ol=ord, bcu=bitcoin-utils,
+    b-ser=bitcoin-serialization
 =,  strand=strand:libstrand
 =/  m  (strand:strandio ,vase)
 =>
@@ -131,54 +133,16 @@
 ::  --------------------------------------------------------------------
 ::  Node-shape (bitcoin-common) fact builders.
 ::  --------------------------------------------------------------------
-::  +bc-hexb-to-common: put a desk byte string into the NODE's byte order
+::  +bc-hexb-to-common: a big-endian fixture script in the node's wire order
 ::
-::    The node holds the first wire byte in the LOW byte of `dat`; the desk
-::    holds it in the HIGH byte.  This is the exact inverse of
-::    +flip-hexb:lca, so a fixture built here and read back through the
-::    fetch layer reproduces the original desk value.
-::
-++  bc-hexb-to-common
-  |=  h=hexb:bitcoin
-  ^-  hexb:bcm
-  [`@ud`wid.h `@ux`(rev 3 wid.h dat.h)]
-::
-++  bc-out-to-common
-  |=  o=output:tx:bitcoin
-  ^-  transaction-output:bcm
-  ::  output = [script-pubkey value]; positional access sidesteps a lazy
-  ::  face-lookup quirk on the mold-cast tx-core sub-types.
-  [+.o (bc-hexb-to-common -.o)]
-::
-++  bc-in-to-common
-  |=  iw=inputw:tx:bitcoin
-  ^-  transaction-input:bcm
-  ::  inputw = [witness txid pos sequence script-sig pubkey]
-  :*  +<.iw                              :: txid
-      +>-.iw                             :: pos -> vout
-      [0 0x0]                            :: script-sig (empty)
-      0xffff.ffff                        :: sequence
-      (turn `(list hexb:bitcoin)`-.iw bc-hexb-to-common)
-  ==
-::  +bc-to-common: the exact inverse (for verification-relevant fields) of
-::  +common-tx-to-bc:lca, so a round-trip reproduces the fixture tx.
-::
-++  bc-to-common
-  |=  t=tx:bc
-  ^-  transaction:bcm
-  :*  `@ux`nversion.t
-      ?~(segwit.t 0 u.segwit.t)
-      (turn is.t bc-in-to-common)
-      (turn os.t bc-out-to-common)
-      locktime.t
-  ==
+++  bc-hexb-to-common  byts-to-hexb:bcu
 ::
 ++  mk-bi
   |=  [haz=@ux het=@ud]
   ^-  block-info:lc
   [haz het `0 ~ 0x0]
 ::
-++  dummy-hdr  ^-(block-header:bcm [0x0 0x0 0x0 0 0x0 0x0])
+++  dummy-hdr  ^-(block-header:bc [0x0 0x0 0x0 0 0x0 0x0])
 ::
 ++  hdr-fact
   |=  [haz=@ux het=@ud]
@@ -188,7 +152,7 @@
 ++  tx-fact
   |=  [haz=@ux het=@ud tid=@ux t=tx:bc]
   ^-  cage
-  =/  upd=transaction:update:lc  [(mk-bi haz het) 0 tid 0x0 (bc-to-common t)]
+  =/  upd=transaction:update:lc  [(mk-bi haz het) 0 tid 0x0 +.t]
   [%bitcoin-client-update !>(`bitcoin-client-update:lc`[%transaction upd])]
 ::
 ++  tx-fact-empty
@@ -196,12 +160,12 @@
   [%bitcoin-client-update !>(`bitcoin-client-update:lc`[%transaction ~])]
 ::
 ++  filter-fact
-  |=  [haz=@ux het=@ud f=hexb:bcm]
+  |=  [haz=@ux het=@ud f=hexb:bc]
   ^-  cage
   [%bitcoin-client-update !>(`bitcoin-client-update:lc`[%block-filter-by-height (mk-bi haz het) f])]
 ::
 ++  block-fact
-  |=  [haz=@ux het=@ud txs=(list transaction:bcm)]
+  |=  [haz=@ux het=@ud txs=(list transaction:bc)]
   ^-  cage
   [%bitcoin-client-update !>(`bitcoin-client-update:lc`[%block-by-height (mk-bi haz het) [dummy-hdr txs]])]
 ::  --------------------------------------------------------------------
@@ -211,15 +175,15 @@
 ::  --------------------------------------------------------------------
 ++  en-compactsize
   |=  n=@
-  ^-  hexb:bcm
+  ^-  hexb:bc
   ?:  (lte n 0xfc)          [1 `@ux`n]
   ?:  (lte n 0xffff)        [3 `@ux`(con 0xfd (lsh [3 1] n))]
   ?:  (lte n 0xffff.ffff)   [5 `@ux`(con 0xfe (lsh [3 1] n))]
   [9 `@ux`(con 0xff (lsh [3 1] n))]
 ::
 ++  mk-filter
-  |=  [haz=@ux targets=(list hexb:bcm)]
-  ^-  hexb:bcm
+  |=  [haz=@ux targets=(list hexb:bc)]
+  ^-  hexb:bc
   =/  k  (to-key:b-fil haz)
   =/  n  (lent targets)
   =/  hs  (set-construct:hsh:b-fil targets k (mul n m:params:b-fil))
@@ -253,27 +217,36 @@
   %-  compress-point:secp
   (mul-point-scalar:secp g:domain:curve:secp k)
 ::
+::  scripts here are big-endian $byts; +mk-tx puts them in wire order
+::
 ++  p2tr-spk
   |=  q=@ux
-  ^-  hexb:bitcoin
+  ^-  byts
   [34 `@ux`(can 3 ~[[32 q] [2 0x5120]])]
 ::
 ++  state-out
   |=  [ikey=@ux snap=snapshot:sa value=@ud]
-  ^-  output:tx:bitcoin
+  ^-  out
   [(p2tr-spk (state-key:cc ikey snap)) value]
 ::
-++  keypath-wit  `(list hexb:bitcoin)`~[[64 0x0]]
+++  keypath-wit  `(list hexb:bc)`~[[64 0x0]]
 ::
 ++  mk-input
-  |=  [=txid:ord pos=@ud wit=(list hexb:bitcoin)]
-  ^-  inputw:tx:bitcoin
-  [wit txid pos [4 0xffff.ffff] ~ ~]
+  |=  [=txid:ord pos=@ud wit=(list hexb:bc)]
+  ^-  transaction-input:bc
+  [txid pos [0 0x0] 0xffff.ffff wit]
+::
+::  $out: an output as [script value], the script big-endian
+::
++$  out  [spk=byts value=@ud]
 ::
 ++  mk-tx
-  |=  [id=@ux is=(list inputw:tx:bitcoin) os=(list output:tx:bitcoin)]
+  |=  [id=@ux is=(list transaction-input:bc) os=(list out)]
   ^-  tx:bc
-  [id is os 0 1 ~]
+  :*  id  0x1  0  is
+      (turn os |=(o=out `transaction-output:bc`[value.o (byts-to-hexb:bcu spk.o)]))
+      0
+  ==
 ::
 ++  no-points  *(set ship)
 ::
@@ -300,13 +273,13 @@
 ++  spawn-open  ^-(spawn-opening:sa [spawn start-height=778.000])
 ++  open0       ^-(opening:sa [ikey0 snap0 `spawn-open])
 ::
-++  start-out  ^-(output:tx:bitcoin [(p2tr-spk (mk-ikey 5)) 10.000])
+++  start-out  ^-(out [(p2tr-spk (mk-ikey 5)) 10.000])
 ++  start-tx   (mk-tx start-id ~[(mk-input 0x9999 0 ~)] ~[start-out])
 ::
 ++  c0-out  (state-out ikey0 snap0 9.500)
 ++  c0-tx   (mk-tx c0-id ~[(mk-input start-id 0 ~)] ~[c0-out])
 ::
-++  tip-out  ^-(output:tx:bitcoin [(p2tr-spk (output-pubkey:tr ikey1 ~)) 9.000])
+++  tip-out  ^-(out [(p2tr-spk (output-pubkey:tr ikey1 ~)) 9.000])
 ++  c1-tx    (mk-tx c1-id ~[(mk-input c0-id 0 keypath-wit)] ~[tip-out])
 ::
 ++  chain
@@ -316,11 +289,9 @@
   pub:ex:(pit:nu:cric:crypto 512 (shaz seed) %c dat (jam chain))
 ++  good-sat  ^-(self-attestation:sa [who carried-pass chain])
 ::
-::  the tip output's scriptPubKey, computed directly (same value the fetch
-::  layer reads off c1-tx's output 0) to avoid a lazy face-lookup on a
-::  mold-cast tx-core output type.
-++  tip-spk      `hexb:bitcoin`(p2tr-spk (output-pubkey:tr ikey1 ~))
-++  tip-spk-bcm  (bc-hexb-to-common tip-spk)
+::  the tip output's scriptPubKey in wire order, the value the fetch layer
+::  reads off c1-tx's output 0 and matches against block filters
+++  tip-spk  ^-(hexb:bc (bc-hexb-to-common (p2tr-spk (output-pubkey:tr ikey1 ~))))
 ::  canonical block hashes for each fetched height
 ++  h-start  0xa0
 ++  h-c0     0xb0
@@ -328,10 +299,10 @@
 ++  h-102    0xd0
 ::  the tip outpoint is [c1-id 0]; a later tx spending it makes the tip spent.
 ++  spend-tx-common
-  ^-  transaction:bcm
+  ^-  transaction:bc
   :*  0x0  0
-      ~[`transaction-input:bcm`[c1-id 0 [0 0x0] 0xffff.ffff ~]]
-      ~[`transaction-output:bcm`[500 (bc-hexb-to-common (p2tr-spk 0xfeed))]]
+      ~[`transaction-input:bc`[c1-id 0 [0 0x0] 0xffff.ffff ~]]
+      ~[`transaction-output:bc`[500 (bc-hexb-to-common (p2tr-spk 0xfeed))]]
       0
   ==
 ::  --------------------------------------------------------------------
@@ -376,9 +347,9 @@
 ::
 ++  done-result
   |=  st=pace
-  ^-  [result:sa hexb:bitcoin]
+  ^-  [result:sa hexb:bc]
   ?>  ?=(%done -.halt.st)
-  !<([result:sa hexb:bitcoin] value.halt.st)
+  !<([result:sa hexb:bc] value.halt.st)
 ::  --------------------------------------------------------------------
 ::  REAL mainnet byte-order vector.  The sat-carrying output of the spawn
 ::  transaction of the live comet ~havnyl-lonpub-botben-hidleb--lomper-
@@ -388,12 +359,12 @@
 ::  observed on a synced mainnet light client.
 ::  --------------------------------------------------------------------
 ++  real-spk
-  ^-  hexb:bitcoin
+  ^-  byts
   :-  34
   0x5120.be3a.7444.26a8.7262.b1bd.cc14.4b43.5109.9503.34de.f1f2.6747.d316.367d.6af6.8341
 ::
 ++  real-spk-node
-  ^-  hexb:bcm
+  ^-  hexb:bc
   :-  34
   0x4183.f66a.7d36.16d3.4767.f2f1.de34.0395.0951.434b.14cc.bdb1.6272.a826.4474.3abe.2051
 ::
@@ -428,13 +399,13 @@
   0x7234.0acb.1b42.16f3.e1ff.0da2.2322.79e4.3326.cd53.0833.31fb.f2ee.7774.daa9.bc54
 ::  output 0: the P2TR whose output key IS (state-key ikey snapshot)
 ++  c3-state-spk
-  ^-  hexb:bitcoin
+  ^-  byts
   :-  34
   0x5120.0ca2.828c.764a.0f3e.76e3.3df0.7be9.8703.06ec.5650.af8e.cae8.8f6f.0c64.2ec8.0bee
 ::  output 1: the 263-byte OP_RETURN publication, assembled in 32-byte
 ::  pieces because Hoon has no multi-line atom literal
 ++  c3-opret-spk
-  ^-  hexb:bitcoin
+  ^-  byts
   %-  cat:byt:bcu
   :~  [32 0x6a03.7572.6201.094c.fe01.e0d7.b1e4.3183.30b6.a4cb.f611.89b7.4843.1a2f.0db8.d52c]
       [32 0x9d5a.33a3.60b9.13da.ecf2.313f.ac2b.1c52.3e5e.b8af.7368.89af.70ca.b782.48c0.6336]
@@ -448,7 +419,7 @@
   ==
 ::
 ++  c3-witness
-  ^-  hexb:bitcoin
+  ^-  byts
   %-  cat:byt:bcu
   :~  [32 0xffc8.1c01.1756.f099.9034.69e9.13fa.7414.a333.c51d.333d.226c.2b85.e677.2cce.f066]
       [32 0x9f.6178.5555.1eda.3750.6a6e.59a6.cd96.a719.daf1.13f5.1f73.fe46.8d19.b375.a90f]
@@ -456,28 +427,28 @@
 ::  the same transaction as the node hands it over: no txid (the node's
 ::  $block is positional), witness present, every byte string reversed.
 ++  c3-tx-node
-  ^-  transaction:bcm
+  ^-  transaction:bc
   :*  0x2  1
-      :~  ^-  transaction-input:bcm
+      :~  ^-  transaction-input:bc
           :*  c3-funding-txid
               1
-              `hexb:bcm`[0 0x0]
+              `hexb:bc`[0 0x0]
               0xffff.ffff
               ~[(bc-hexb-to-common c3-witness)]
           ==
       ==
-      :~  `transaction-output:bcm`[1.615 (bc-hexb-to-common c3-state-spk)]
-          `transaction-output:bcm`[0 (bc-hexb-to-common c3-opret-spk)]
+      :~  `transaction-output:bc`[1.615 (bc-hexb-to-common c3-state-spk)]
+          `transaction-output:bc`[0 (bc-hexb-to-common c3-opret-spk)]
       ==
       0
   ==
 ::  a stand-in coinbase; +find-block-reveals never scans it, but every
 ::  block has one and the scanner's sat math indexes through it.
 ++  cb-tx-node
-  ^-  transaction:bcm
+  ^-  transaction:bc
   :*  0x1  0
-      ~[`transaction-input:bcm`[0x0 4.294.967.295 [4 0x0] 0xffff.ffff ~]]
-      ~[`transaction-output:bcm`[312.500.000 (bc-hexb-to-common [25 0x76.a914.88ac])]]
+      ~[`transaction-input:bc`[0x0 4.294.967.295 [4 0x0] 0xffff.ffff ~]]
+      ~[`transaction-output:bc`[312.500.000 (bc-hexb-to-common [25 0x76.a914.88ac])]]
       0
   ==
 ::  THE CONTRAST: a CONFIDENTIAL spawn.  C1
@@ -489,38 +460,38 @@
 ::  not.  (Only the input's txid is synthetic: C1's funding outpoint is
 ::  not needed to make the point, and nothing here reads it.)
 ++  conf-tx-node
-  ^-  transaction:bcm
+  ^-  transaction:bc
   :*  0x2  1
-      :~  ^-  transaction-input:bcm
+      :~  ^-  transaction-input:bc
           :*  0x394f.3678.9ed2.f0f1.b076.a24c
               1
-              `hexb:bcm`[0 0x0]
+              `hexb:bc`[0 0x0]
               0xffff.ffff
               ~[(bc-hexb-to-common c3-witness)]
           ==
       ==
-      ~[`transaction-output:bcm`[1.889 real-spk-node]]
+      ~[`transaction-output:bc`[1.889 real-spk-node]]
       0
   ==
 ::
 ::  +scan-block: exactly what +get-blocks:gw-btc does with a fetched block
 ++  scan-block
-  |=  [st=state:urb =block:bitcoin]
-  ^-  [(list [id:block:bitcoin effect:urb]) state:urb]
+  |=  [st=state:urb block=scan-block:urb]
+  ^-  [(list [block-id:bc effect:urb]) state:urb]
   =/  oc   (abed:urb-core:ul st)
   =/  fbr  (find-block-reveals:oc block)
-  =.  oc   oc(hax.block-id.state hax.block)
+  =.  oc   oc(block-hash.block-id.state block-hash.block-id.block)
   abet:(handle-block:oc (apply-prevouts-and-urbify:oc +.fbr -.fbr))
-::  the block as it arrives from /block/height/961059, converted by the
-::  code under test.
+::  the block as it arrives from /block/height/961059, given its txids by
+::  the code under test.
 ++  c3-block
-  ^-  block:bitcoin
-  %^  common-block-to-bc:lca  c3-block-hash  c3-height
+  ^-  scan-block:urb
+  %+  scan-block:ul  [c3-block-hash c3-height]
   [dummy-hdr ~[cb-tx-node c3-tx-node]]
 ::
 ++  conf-block
-  ^-  block:bitcoin
-  %^  common-block-to-bc:lca  c3-block-hash  c3-height
+  ^-  scan-block:urb
+  %+  scan-block:ul  [c3-block-hash c3-height]
   [dummy-hdr ~[cb-tx-node conf-tx-node]]
 ::
 ++  empty-at
@@ -529,7 +500,7 @@
   [[0x0 (dec height)] *sont-map:ord *insc-ids:ord *unv-ids:urb]
 ::
 ++  effs
-  |=  fx=(list [id:block:bitcoin effect:urb])
+  |=  fx=(list [block-id:bc effect:urb])
   ^-  (list effect:urb)
   (turn fx |=([* e=effect:urb] e))
 ::
@@ -581,26 +552,26 @@
   name.i.checks.verdict
 --
 |%
-::  ---- node <-> desk byte order, pinned to real mainnet data ---------
+::  ---- wire and big-endian byte order, pinned to real mainnet data ---
 ::
-::    $hexb:bitcoin-common and $hexb:bitcoin are structurally identical,
-::    so a missing conversion type-checks perfectly and only fails against
-::    a real node.  Shipped code passed scriptPubKeys straight through and
-::    +p2tr-xonly then read 0x2051 as the version prefix, so EVERY
-::    entry-N-commitment and tip-p2tr check failed on real chain data.
+::    $hexb and $byts are structurally identical, so a missing conversion
+::    type-checks perfectly and only fails against a real node.  Shipped
+::    code once passed scriptPubKeys straight through and +p2tr-xonly then
+::    read 0x2051 as the version prefix, so EVERY entry-N-commitment and
+::    tip-p2tr check failed on real chain data.
 ::
 ++  test-node-hexb-byte-order
-  =/  converted  (flip-hexb:lca real-spk-node)
+  =/  converted  (hexb-to-byts:bcu real-spk-node)
   ;:  weld
     ::  the node's bytes convert to exactly the on-chain scriptPubKey
     (expect-eq !>(real-spk) !>(converted))
-    ::  ... which +p2tr-xonly can actually read
-    (expect-eq !>(`(unit @ux)`[~ real-xonly]) !>((p2tr-xonly:lsa converted)))
-    ::  ... and which the UNconverted value cannot pretend to be
-    (expect-eq !>(`(unit @ux)`~) !>((p2tr-xonly:lsa `hexb:bitcoin`real-spk-node)))
+    ::  +p2tr-xonly reads the node's wire-order bytes
+    (expect-eq !>(`(unit @ux)`[~ real-xonly]) !>((p2tr-xonly:lsa real-spk-node)))
+    ::  ... and big-endian bytes cannot pretend to be them
+    (expect-eq !>(`(unit @ux)`~) !>((p2tr-xonly:lsa `hexb:bc`real-spk)))
     ::  round trip is the identity in both directions
-    (expect-eq !>(real-spk-node) !>((unflip-hexb:lca converted)))
-    (expect-eq !>(real-spk) !>((flip-hexb:lca (unflip-hexb:lca real-spk))))
+    (expect-eq !>(real-spk-node) !>((byts-to-hexb:bcu converted)))
+    (expect-eq !>(real-spk) !>((hexb-to-byts:bcu (byts-to-hexb:bcu real-spk))))
   ==
 ::  ---- a fact typed by another revision of the union (#202) -----------
 ::
@@ -625,19 +596,12 @@
     %+  expect-eq  !>(`(unit bitcoin-client-update:lc)`~)
     !>((lc-read:lca [%bitcoin-client-is-synced !>(&)]))
   ==
-::  ---- a whole output crosses the boundary intact --------------------
-++  test-common-out-conversion
-  =/  out  (common-out-to-bc:lca `transaction-output:bcm`[1.889 real-spk-node])
-  ;:  weld
-    (expect-eq !>(real-spk) !>(`hexb:bitcoin`-.out))
-    (expect-eq !>(`@ud`1.889) !>(`@ud`+.out))
-  ==
 ::  ---- filter encoder sanity ----------------------------------------
 ++  test-filter-encoder
-  =/  fil  (mk-filter h-c1 ~[tip-spk-bcm])
+  =/  fil  (mk-filter h-c1 ~[tip-spk])
   =/  other  (bc-hexb-to-common (p2tr-spk 0xc0ff.ee00))
   ;:  weld
-    (expect !>((match:b-fil h-c1 fil ~[tip-spk-bcm])))
+    (expect !>((match:b-fil h-c1 fil ~[tip-spk])))
     (expect !>(!(match:b-fil h-c1 fil ~[other])))
   ==
 ::  ---- full fetch path assertions + unspent verdict -----------------
@@ -657,11 +621,11 @@
   =/  c5c  (expect-watch s5 (tx-wire h-c1 c1-id) (tx-path h-c1 c1-id))
   =/  s6  (answer-watch s5 (tx-wire h-c1 c1-id) (tx-fact h-c1 101 c1-id c1-tx))
   =/  c6c  (expect-watch s6 (filter-wire 101) (filter-path 101))
-  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk-bcm])))
+  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk])))
   =/  c7c  (expect-watch s7 (block-wire 101) (block-path 101))
   ::  tip block contains only c1-tx (no tx spends the tip outpoint) -> unspent
-  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(bc-to-common c1-tx)]))
-  =/  [res=result:sa tip=hexb:bitcoin]  (done-result s8)
+  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(tail c1-tx)]))
+  =/  [res=result:sa tip=hexb:bc]  (done-result s8)
   ;:  weld
     c0c  c1c  c2c  c3c  c4c  c5c  c6c  c7c
     (expect !>(=(~ (no-timers cards.s8))))
@@ -684,8 +648,8 @@
 ++  test-multi-block-walk-reports-a-checkpoint
   ::  best-height 102 > tip-height 101: two blocks to examine.
   =/  s6  (drive-fetches 102)
-  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk-bcm])))
-  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(bc-to-common c1-tx)]))
+  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk])))
+  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(tail c1-tx)]))
   ::  block 102's filter does not match the tip script: no block fetch
   =/  c8c  (expect-watch s8 (filter-wire 102) (filter-path 102))
   =/  other  (bc-hexb-to-common (p2tr-spk 0xc0ff.ee00))
@@ -724,8 +688,8 @@
   =/  s4  (answer-watch s3 (tx-wire h-c0 c0-id) (tx-fact h-c0 100 c0-id c0-tx))
   =/  s5  (answer-watch s4 (hdr-wire 101) (hdr-fact h-c1 101))
   =/  s6  (answer-watch s5 (tx-wire h-c1 c1-id) (tx-fact h-c1 101 c1-id c1-tx))
-  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk-bcm])))
-  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(bc-to-common c1-tx)]))
+  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk])))
+  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(tail c1-tx)]))
   ;:  weld
     ::  the run completed rather than blocking on a subscription
     (expect !>(?=(%done -.halt.s8)))
@@ -748,22 +712,21 @@
 ::  ---- tip spent in a later block -----------------------------------
 ::
 ::    THE fail-open regression guard.  The GCS matcher is the NODE's own,
-::    and consumes its targets in the NODE's byte order, while the tip
-::    scriptPubKey now reaches +scan-liveness in the DESK's.  Convert the
-::    transaction side (+common-out-to-bc) without also converting back
-::    here and the filter silently stops matching: a SPENT tip is reported
-::    UNSPENT and a stale identity verifies.  Because the filter below is
-::    built from the same node-order bytes a real node would use, half a
-::    fix fails this test rather than shipping a fail-open.
+::    and consumes its targets in wire byte order.  Hand +scan-liveness a
+::    big-endian tip scriptPubKey and the filter silently stops matching:
+::    a SPENT tip is reported UNSPENT and a stale identity verifies.
+::    Because the filter below is built from the same wire-order bytes a
+::    real node would use, a wrong flip fails this test rather than
+::    shipping a fail-open.
 ::
 ++  test-spent-tip-is-not-masked-by-byte-order
   ::  best-height 102: tip block (101) clean, spend lands at 102 -> spent
   =/  s6  (drive-fetches 102)
-  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk-bcm])))
-  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(bc-to-common c1-tx)]))
-  =/  s9  (answer-watch s8 (filter-wire 102) (filter-fact h-102 102 (mk-filter h-102 ~[tip-spk-bcm])))
+  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk])))
+  =/  s8  (answer-watch s7 (block-wire 101) (block-fact h-c1 101 ~[(tail c1-tx)]))
+  =/  s9  (answer-watch s8 (filter-wire 102) (filter-fact h-102 102 (mk-filter h-102 ~[tip-spk])))
   =/  s10  (answer-watch s9 (block-wire 102) (block-fact h-102 102 ~[spend-tx-common]))
-  =/  [res=result:sa tip=hexb:bitcoin]  (done-result s10)
+  =/  [res=result:sa tip=hexb:bc]  (done-result s10)
   ;:  weld
     (expect-watch s6 (filter-wire 101) (filter-path 101))
     (expect-watch s8 (filter-wire 102) (filter-path 102))
@@ -778,12 +741,12 @@
 ++  test-same-block-spend
   ::  best-height 101: the tip output is created and spent in block 101
   =/  s6  (drive-fetches 101)
-  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk-bcm])))
+  =/  s7  (answer-watch s6 (filter-wire 101) (filter-fact h-c1 101 (mk-filter h-c1 ~[tip-spk])))
   ::  the tip block holds c1-tx AND a later tx spending the tip outpoint
   =/  s8
     %^    answer-watch  s7  (block-wire 101)
-    (block-fact h-c1 101 ~[(bc-to-common c1-tx) spend-tx-common])
-  =/  [res=result:sa tip=hexb:bitcoin]  (done-result s8)
+    (block-fact h-c1 101 ~[(tail c1-tx) spend-tx-common])
+  =/  [res=result:sa tip=hexb:bc]  (done-result s8)
   ;:  weld
     (expect-watch s6 (filter-wire 101) (filter-path 101))
     (expect !>(!ok.verdict.res))
@@ -796,8 +759,8 @@
   =/  s6  (drive-fetches 101)
   =/  s7
     %^    answer-watch  s6  (filter-wire 101)
-    (filter-fact h-c1 999 (mk-filter h-c1 ~[tip-spk-bcm]))
-  =/  [res=result:sa tip=hexb:bitcoin]  (done-result s7)
+    (filter-fact h-c1 999 (mk-filter h-c1 ~[tip-spk]))
+  =/  [res=result:sa tip=hexb:bc]  (done-result s7)
   ;:  weld
     (expect !>(!ok.verdict.res))
     (expect !>(?=(~ point.res)))
@@ -820,7 +783,7 @@
 ::
 ++  test-degenerate-scan-range-is-undeterminable
   =/  s6  (drive-fetches 100)
-  =/  [res=result:sa tip=hexb:bitcoin]  (done-result s6)
+  =/  [res=result:sa tip=hexb:bc]  (done-result s6)
   ;:  weld
     ::  the strand finished WITHOUT asking for a single filter or block
     (expect !>(?=(%done -.halt.s6)))
@@ -895,14 +858,14 @@
 ++  test-real-mainnet-txid
   =/  blk  c3-block
   ;:  weld
-    (expect-eq !>(c3-txid) !>((node-txid:lca c3-tx-node)))
-    ::  ... and it lands on the transaction inside the converted block
+    (expect-eq !>(c3-txid) !>((make-txid:b-ser c3-tx-node)))
+    ::  ... and it lands on the transaction inside the scanned block
     (expect-eq !>(c3-txid) !>(id:(snag 1 txs.blk)))
-    ::  the block's own identity survives the conversion
-    (expect-eq !>(c3-block-hash) !>(hax.blk))
-    (expect-eq !>(c3-height) !>(height.blk))
+    ::  the block's own identity survives
+    (expect-eq !>(c3-block-hash) !>(block-hash.block-id.blk))
+    (expect-eq !>(c3-height) !>(block-height.block-id.blk))
     ::  block 961.059 is in the fourth halving epoch: 3.125 BTC
-    (expect-eq !>(`@ud`312.500.000) !>(reward.blk))
+    (expect-eq !>(`@ud`312.500.000) !>((block-subsidy:ul c3-height)))
   ==
 ::  ---- a REAL on-chain publication is CLAIMED, off real bytes --------
 ::
@@ -940,7 +903,7 @@
 ::  retired longer than the first live mint.
 ::
 ++  test-confidential-spawn-is-not-indexed
-  =/  [fx=(list [id:block:bitcoin effect:urb]) st=state:urb]
+  =/  [fx=(list [block-id:bc effect:urb]) st=state:urb]
     (scan-block (empty-at c3-height) conf-block)
   ;:  weld
     (expect-eq !>(*unv-ids:urb) !>(unv-ids.st))
@@ -949,9 +912,9 @@
     ::  would have been skipped for some incidental reason
     %+  expect-eq
       !>  `(unit @ux)`[~ real-xonly]
-      !>  (p2tr-xonly:lsa (flip-hexb:lca real-spk-node))
+      !>  (p2tr-xonly:lsa real-spk-node)
     ::  and the cursor still advanced: the block was scanned, not skipped
-    (expect-eq !>(c3-height) !>(num.block-id.st))
+    (expect-eq !>(c3-height) !>(block-height.block-id.st))
   ==
 ::  ---- transaction unknown (~) -> strand fail -----------------------
 ++  test-tx-not-found-fails-strand
@@ -1092,8 +1055,8 @@
 ::
 +$  blk
   $:  haz=@ux
-      fil=(list hexb:bcm)
-      txs=(list transaction:bcm)
+      fil=(list hexb:bc)
+      txs=(list transaction:bc)
       bad=?(%ok %filter %block %empty)
   ==
 ::  the transaction store, for +verify-lc-batch's custody fetches
@@ -1192,28 +1155,28 @@
   (pure:m !>(r))
 ::
 ::  an outpoint [k 0], paying the P2TR key k, owned by .who
-++  w-spk     |=(k=@ux `hexb:bitcoin`(p2tr-spk k))
+++  w-spk     |=(k=@ux `byts`(p2tr-spk k))
 ++  w-spk-n   |=(k=@ux (bc-hexb-to-common (w-spk k)))
 ++  w-target
   |=  [k=@ux who=ship th=@ud from=(unit @ud)]
   ^-  walk-target:lca
-  [[k 0 0] (w-spk k) th from who [th k]]
+  [[k 0 0] (w-spk-n k) th from who [th k]]
 ::  a transaction spending [k 0]
 ++  w-spend
   |=  k=@ux
-  ^-  transaction:bcm
+  ^-  transaction:bc
   :*  0x0  0
-      ~[`transaction-input:bcm`[k 0 [0 0x0] 0xffff.ffff ~]]
-      ~[`transaction-output:bcm`[1 (w-spk-n 0xeeee)]]
+      ~[`transaction-input:bc`[k 0 [0 0x0] 0xffff.ffff ~]]
+      ~[`transaction-output:bc`[1 (w-spk-n 0xeeee)]]
       0
   ==
 ::  a transaction paying .k AGAIN (a filter hit that is not a spend)
 ++  w-pay
   |=  k=@ux
-  ^-  transaction:bcm
+  ^-  transaction:bc
   :*  0x0  0
-      ~[`transaction-input:bcm`[0x1234 0 [0 0x0] 0xffff.ffff ~]]
-      ~[`transaction-output:bcm`[1 (w-spk-n k)]]
+      ~[`transaction-input:bc`[0x1234 0 [0 0x0] 0xffff.ffff ~]]
+      ~[`transaction-output:bc`[1 (w-spk-n k)]]
       0
   ==
 ::
@@ -1363,11 +1326,11 @@
 ::  +match-many is +match, target by target.
 ++  test-match-many-is-match-per-target
   =/  haz  0xfeed.f00d
-  =/  ins=(list hexb:bcm)  (turn (gulf 1 40) |=(k=@ (w-spk-n k)))
+  =/  ins=(list hexb:bc)  (turn (gulf 1 40) |=(k=@ (w-spk-n k)))
   =/  fil  (mk-filter haz ins)
-  =/  probe=(list hexb:bcm)
+  =/  probe=(list hexb:bc)
     (weld (turn (gulf 1 12) |=(k=@ (w-spk-n (mul 3 k)))) (turn (gulf 100 112) w-spk-n))
-  =/  got  (match-many:lca haz fil (spun probe |=([s=hexb:bcm i=@ud] [[i s] +(i)])))
+  =/  got  (match-many:lca haz fil (spun probe |=([s=hexb:bc i=@ud] [[i s] +(i)])))
   =/  want=(set @ud)
     %-  silt
     %+  murn  (gulf 0 (dec (lent probe)))
@@ -1387,11 +1350,11 @@
 ::
 ++  test-match-many-is-match-on-a-big-filter
   =/  haz  0xbead.feed
-  =/  ins=(list hexb:bcm)  (turn (gulf 1 2.000) |=(k=@ (w-spk-n (mul 7 k))))
+  =/  ins=(list hexb:bc)  (turn (gulf 1 2.000) |=(k=@ (w-spk-n (mul 7 k))))
   =/  fil  (mk-filter haz ins)
   ::  every member, and the outsiders between them
-  =/  probe=(list hexb:bcm)  (turn (gulf 1 600) |=(k=@ (w-spk-n (mul 5 k))))
-  =/  got  (match-many:lca haz fil (spun probe |=([s=hexb:bcm i=@ud] [[i s] +(i)])))
+  =/  probe=(list hexb:bc)  (turn (gulf 1 600) |=(k=@ (w-spk-n (mul 5 k))))
+  =/  got  (match-many:lca haz fil (spun probe |=([s=hexb:bc i=@ud] [[i s] +(i)])))
   =/  want=(set @ud)
     %-  silt
     %+  murn  (gulf 0 (dec (lent probe)))
@@ -1454,7 +1417,7 @@
   ^-  (map @ud blk)
   %-  malt
   ^-  (list [@ud blk])
-  :~  [101 [h-c1 ~[tip-spk-bcm] ~[(bc-to-common c1-tx)] %ok]]
+  :~  [101 [h-c1 ~[tip-spk] ~[(tail c1-tx)] %ok]]
       [102 [0xc2 ~[(bc-hexb-to-common (p2tr-spk 0xc0ff.ee00))] ~ %ok]]
   ==
 ++  b-db
@@ -1490,10 +1453,10 @@
       ==
     ~
   ?>  ?=(%done -.halt.pace.out)
-  =/  got  !<((list [ship result:sa hexb:bitcoin]) value.halt.pace.out)
+  =/  got  !<((list [ship result:sa hexb:bc]) value.halt.pace.out)
   ;:  weld
     %+  expect-eq
-      !>  ^-  (list [ship result:sa hexb:bitcoin])
+      !>  ^-  (list [ship result:sa hexb:bc])
           :~  [who.good-sat (lone good-sat)]
               [~nec (lone other)]
           ==
@@ -1541,12 +1504,12 @@
 ++  test-batch-judges-sponsors-first
   =/  run
     |=  items=(list batch-item:lca)
-    ^-  (list [who=ship res=result:sa spk=hexb:bitcoin])
+    ^-  (list [who=ship res=result:sa spk=byts])
     =/  out
       %-  drive  :_  [b-chain b-db]
       (step (verify-lc-batch:lca items no-points 102) ~)
     ?>  ?=(%done -.halt.pace.out)
-    !<((list [who=ship res=result:sa spk=hexb:bitcoin]) value.halt.pace.out)
+    !<((list [who=ship res=result:sa spk=byts]) value.halt.pace.out)
   =/  lone
     %-  done-result
     pace:(drive (step (verify-lc:lca sponsee-sat ~ no-points 102 ~) ~) b-chain b-db)
@@ -1555,7 +1518,7 @@
     ^-  (list cord)
     (turn (skip checks.verdict |=(c=check:sa ok.c)) |=(c=check:sa name.c))
   =/  undetermined-on-sponsor
-    |=  r=[who=ship res=result:sa spk=hexb:bitcoin]
+    |=  r=[who=ship res=result:sa spk=byts]
     ?&  !ok.verdict.res.r
         =(~['sponsor-known'] (failing verdict.res.r))
         =(%unknown (classify:lsa verdict.res.r))
@@ -1571,7 +1534,7 @@
     ::  then the sponsee, then the sponsee's own sponsee -- all VALID
     (expect-eq !>(~[who ~bud ~wes]) !>((turn fwd head)))
     (expect-eq !>(fwd) !>(rev))
-    (expect !>((levy fwd |=(r=[ship res=result:sa hexb:bitcoin] ok.verdict.res.r))))
+    (expect !>((levy fwd |=(r=[ship res=result:sa hexb:bc] ok.verdict.res.r))))
     ::  no sponsor anywhere: undetermined, exactly as alone
     (expect-eq !>(~[[~bud lone]]) !>(orphan))
     ::  naming each other: both undetermined, in the order they came

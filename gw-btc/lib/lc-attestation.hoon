@@ -9,14 +9,14 @@
 ::      vector to ++run-checks:lsa.
 ::
 ::    - the PUBLIC block scanner: fetch whole blocks by height and hand
-::      them to lib/urb-core's OP_RETURN scanner as $block:bitcoin (see
-::      +fetch-block-at).  There is NO Bitcoin Core RPC anywhere in %gw-btc
+::      them to lib/urb-core's OP_RETURN scanner (see +fetch-block-at).  There is NO Bitcoin Core RPC anywhere in %gw-btc
 ::      and no -txindex requirement: a light-client-only deployment indexes
 ::      public comets and verifies confidential ones with the same node.
 ::
-::  Both jobs share one set of node<->desk conversions (+flip-hexb and
-::  friends).  Do not add a second copy: the two byte orders type-check
-::  into each other silently and a missing flip fails only on mainnet.
+::  Both jobs read the light client's own $transaction and $block, in its
+::  wire byte order.  Code that reads a script as big-endian bytes, as the
+::  taproot and publication arms do, converts at its own boundary with
+::  +hexb-to-byts:bitcoin-utils.
 ::
 ::  The node's light-client API is subscription-based: each REQUEST watch
 ::  answers exactly one fact under the agent's fact mark and then kicks, so
@@ -32,12 +32,10 @@
 ::  by the caller -- %gw-btc holds a live /best-block subscription of its own
 ::  and passes its current height in.
 ::
-::  Fetch molds mirror the node's ++update (see sur/light-client), and the
-::  node's transactions/blocks arrive as $bitcoin-common values which we
-::  convert into the desk's own $tx:bitcoin before verification.
+::  Fetch molds mirror the node's ++update (see sur/bitcoin/client).
 ::
-/-  bc=bitcoin, ord, urb, sa=self-attestation, lc=light-client, bcm=bitcoin-common
-/+  lsa=self-attestation, strandio, b-fil=compact-block-filters
+/-  bc=bitcoin-common, ord, urb, sa=self-attestation, lc=bitcoin-client
+/+  lsa=self-attestation, strandio, b-fil=bitcoin-compact-block-filters
 |%
 ::  +dbg: debug prints (liveness scan progress); flip to & to see them
 ::
@@ -149,7 +147,7 @@
           tip-spk=hexb:bc
           tip-height=@ud
           last=[height=@ud =txid:ord]
-          tip-hash=(unit hax:block:bc)
+          tip-hash=(unit block-hash:bc)
       ==
   ==
 ::
@@ -222,8 +220,8 @@
   ::  disagreed with itself -- which says nothing about the peer.
   ::
   =/  last=tx:bc  (rear txl)
-  ?.  (lth vout.u.tip (lent os.last))  (done %tip-vout-range)
-  =/  tip-out=output:tx:bc  (snag vout.u.tip os.last)
+  ?.  (lth vout.u.tip (lent outputs.last))  (done %tip-vout-range)
+  =/  tip-out=transaction-output:bc  (snag vout.u.tip outputs.last)
   ::  The tip transaction sits in the last custody entry's block.
   =/  last-entry  (rear chain.sat)
   ::  .fetched is non-empty: chain.sat was checked non-empty above and
@@ -378,7 +376,7 @@
 ::    because it is the PROVENANCE the verified point records (.seen), and
 ::    this is the only layer that ever sees it.
 ::
-+$  confirmed  [hax=hax:block:bc =tx:bc]
++$  confirmed  [hax=block-hash:bc =tx:bc]
 ::
 ::  +fetch-tx-at: resolve one transaction by [height txid].
 ::
@@ -419,7 +417,7 @@
   ::  requested IN that block, with its own block-info height re-checked
   ::  above.  Carry the one we addressed the request with.
   ::
-  (pure:m %& block-hash.hres (common-tx-to-bc tid transaction.tres))
+  (pure:m %& block-hash.hres [tid transaction.tres])
 ::
 ++  try-entries
   |=  [our=@p entries=custody-log:sa]
@@ -495,13 +493,11 @@
     ?:  dry  (pure:n ~)
     %+  poke-our:strandio  %gw-btc
     noun+!>([%gw-liveness-progress who last to])
-  ::  Back into the NODE's byte order for the GCS matcher.  +match:b-fil is
-  ::  the node's own matcher and consumes its targets LSB-first, exactly as
-  ::  the node encoded them into the filter; .tip-spk arrives here in the
-  ::  desk's big-endian order (see +flip-hexb).  THIS FLIP AND THE ONE IN
-  ::  +common-out-to-bc MUST MOVE TOGETHER: drop it and the filter silently
-  ::  stops matching, turning a SPENT tip into `unspent` -- a fail-OPEN.
-  =/  spk=hexb:bcm  (unflip-hexb tip-spk)
+  ::  .tip-spk is in the light client's wire order, which is the order
+  ::  +match:b-fil reads and the node encoded into the filter.  Never hand
+  ::  the matcher a big-endian $byts: the filter would silently stop
+  ::  matching, turning a SPENT tip into `unspent` -- a fail-OPEN.
+  =/  spk=hexb:bc  tip-spk
   =/  h=@ud
     ?~  from  tip-height
     (max tip-height +(u.from))
@@ -578,9 +574,9 @@
     =<  q
     %^  spin  tars  *(map @ud walk-target)
     |=([t=walk-target acc=(map @ud walk-target)] [~ (~(put by acc) +(~(wyt by acc)) t)])
-  ::  node byte order for the GCS matcher; see the flip note in +scan-liveness
-  =/  spk=(map @ud hexb:bcm)
-    (~(run by tv) |=(t=walk-target (unflip-hexb tip-spk.t)))
+  ::  wire order for the GCS matcher; see the note in +scan-liveness
+  =/  spk=(map @ud hexb:bc)
+    (~(run by tv) |=(t=walk-target tip-spk.t))
   =/  start=(map @ud @ud)
     %-  ~(run by tv)
     |=  t=walk-target
@@ -662,7 +658,7 @@
   |=  $:  our=@p
           h=@ud
           live=(list @ud)
-          spk=(map @ud hexb:bcm)
+          spk=(map @ud hexb:bc)
           tv=(map @ud walk-target)
       ==
   =/  m  (strand:strandio ,(map @ud ?(%error %spent %clean)))
@@ -710,7 +706,7 @@
 ::    tests/lib/lc-attestation checks it against +match:b-fil.
 ::
 ++  match-many
-  |=  [haz=@ux filter=hexb:bcm targets=(list [i=@ud spk=hexb:bcm])]
+  |=  [haz=@ux filter=hexb:bc targets=(list [i=@ud spk=hexb:bc])]
   ^-  (set @ud)
   =/  k  (to-key:b-fil haz)
   =/  p  p:params:b-fil
@@ -718,7 +714,7 @@
   =/  f  (mul n m:params:b-fil)
   =/  want=(list [v=@ i=@ud])
     %+  sort
-      (turn targets |=([i=@ud spk=hexb:bcm] [(to-range:hsh:b-fil spk f k) i]))
+      (turn targets |=([i=@ud spk=hexb:bc] [(to-range:hsh:b-fil spk f k) i]))
     |=([a=[v=@ *] b=[v=@ *]] (lth v.a v.b))
   =|  acc=(set @ud)
   =/  last-val=@  0
@@ -755,7 +751,7 @@
 ::  +scan-height: liveness signal contributed by a single block height.
 ::
 ++  scan-height
-  |=  [our=@p h=@ud spk=hexb:bcm tip-txid=@ux tip-vout=@ud]
+  |=  [our=@p h=@ud spk=hexb:bc tip-txid=@ux tip-vout=@ud]
   =/  m  (strand:strandio ,?(%error %no-match %spent %unspent))
   ^-  form:m
   ;<  f-cage=cage  bind:m  (watch-filter-height our h)
@@ -782,100 +778,36 @@
 ::  +block-spends: does any tx in this block spend the exact outpoint?
 ::
 ++  block-spends
-  |=  [blk=block:bcm tip-txid=@ux tip-vout=@ud]
+  |=  [blk=block:bc tip-txid=@ux tip-vout=@ud]
   ^-  ?
   %+  lien  txs.blk
-  |=  =transaction:bcm
+  |=  =transaction:bc
   %+  lien  inputs.transaction
-  |=  in=transaction-input:bcm
+  |=  in=transaction-input:bc
   &(=(txid.in tip-txid) =(vout.in tip-vout))
-::
-::  Conversions from the node's $bitcoin-common shapes to the desk's own
-::  $tx:bitcoin.  Verification only reads: id, input-0's [txid vout witness],
-::  and each output's [script-pubkey value] -- all preserved exactly.
-::
-++  common-tx-to-bc
-  |=  [id=@ux ct=transaction:bcm]
-  ^-  tx:bc
-  :*  id
-      (turn inputs.ct common-in-to-bc)
-      (turn outputs.ct common-out-to-bc)
-      locktime.ct
-      `@ud`version.ct
-      ?:(=(0 flag.ct) ~ `flag.ct)
-  ==
-::
-::  +flip-hexb / +unflip-hexb: the node's byte order <-> the desk's
-::
-::    $hexb:bitcoin-common and $hexb:bitcoin are structurally identical
-::    ([wid dat]) so they cast into each other silently, but they are NOT
-::    the same value: the node stores a byte string with the FIRST WIRE BYTE
-::    IN THE LOW BYTE (its serializers and its BIP-158 siphash both consume
-::    `dat` LSB-first), while the desk's $hexb -- and +p2tr-xonly,
-::    +state-key and the BIP-340 code that read it -- put the first wire
-::    byte in the HIGH byte.  Real mainnet example: a P2TR scriptPubKey
-::    0x5120.be3a...8341 arrives from the node as 0x4183...6a20.51.
-::
-::    So EVERY byte string crossing this boundary must be reversed.  Passing
-::    them through unconverted makes +p2tr-xonly read the last two bytes as
-::    the version prefix, and every entry-N-commitment and tip-p2tr check
-::    fails on real chain data.
-::
-++  flip-hexb
-  |=  h=hexb:bcm
-  ^-  hexb:bc
-  [`@ud`wid.h `@ux`(rev 3 wid.h dat.h)]
-::
-++  unflip-hexb
-  |=  h=hexb:bc
-  ^-  hexb:bcm
-  [`@ud`wid.h `@ux`(rev 3 wid.h dat.h)]
-::
-++  common-in-to-bc
-  |=  ti=transaction-input:bcm
-  ^-  inputw:tx:bc
-  :*  (turn witness.ti flip-hexb)
-      txid.ti
-      vout.ti
-      [4 sequence.ti]
-      ?:(=(0 wid.script-sig.ti) ~ `(flip-hexb script-sig.ti))
-      ~
-  ==
-::
-++  common-out-to-bc
-  |=  to=transaction-output:bcm
-  ^-  output:tx:bc
-  [(flip-hexb script-pubkey.to) value.to]
 ::
 ::  ------------------------------------------------------------------
 ::  PUBLIC BLOCK SCANNER: whole blocks, by height
 ::  ------------------------------------------------------------------
 ::
-::  +fetch-block-at: block .height as the desk's $block:bitcoin
+::  +fetch-block-at: block .height and its id
 ::
 ::    One /block/height/<h> watch, one fact, one kick.  The node answers
 ::    the height form for any height it has, so a disagreeing block-info
 ::    height is a protocol violation and fails the strand rather than
-::    silently indexing the wrong block.
+::    silently indexing the wrong block.  The block comes as the node
+::    gave it: no txids, which +scan-block:urb-core computes.
 ::
 ++  fetch-block-at
   |=  [our=@p height=@ud]
-  =/  m  (strand:strandio ,block:bc)
+  =/  m  (strand:strandio ,[block-id:bc block:bc])
   ^-  form:m
   ;<  b-cage=cage  bind:m  (watch-block-height our height)
   =/  bres  =/(u (lc-update b-cage) ?>(?=(%block-by-height -.u) p.u))
   ?.  =(height block-height.bres)
     %+  strand-fail:strandio  %scan-block-height-mismatch
     [>[height block-height.bres]< ~]
-  (pure:m (common-block-to-bc block-hash.bres height +.bres))
-::
-::  +common-block-to-bc: a node $block into the desk's $block:bitcoin
-::
-::    The node's $block is just [header txs] -- no block hash, no height,
-::    and (crucially) NO TXIDS: its transactions are positional.  The
-::    desk's scanner keys everything on txids, so each one is recomputed
-::    here from the transaction itself (+node-txid).  The reward is the
-::    height's block subsidy, exactly as the old RPC path derived it.
+  (pure:m [block-hash.bres height] block.bres)
 ::
 ::  +fetch-blocks: every block from .from to .to, fetched CONCURRENTLY
 ::
@@ -895,7 +827,7 @@
 ::
 ++  fetch-blocks
   |=  [our=@p from=@ud to=@ud]
-  =/  m  (strand:strandio ,(map @ud block:bc))
+  =/  m  (strand:strandio ,(map @ud [block-id:bc block:bc]))
   ^-  form:m
   =/  want=@ud  +((sub to from))
   =/  heights=(list @ud)  (gulf from to)
@@ -906,7 +838,7 @@
         [our %bitcoin-client]
       /block/height/(scot %ud i.heights)
     $(heights t.heights)
-  =|  acc=(map @ud block:bc)
+  =|  acc=(map @ud [block-id:bc block:bc])
   |-  ^-  form:m
   ?:  =(want ~(wyt by acc))  (pure:m acc)
   ::  +take-fact-prefix hands back the wire from the prefix's LAST
@@ -921,94 +853,7 @@
   ?.  =(h block-height.bres)
     %+  strand-fail:strandio  %scan-block-height-mismatch
     [>[h block-height.bres]< ~]
-  $(acc (~(put by acc) h (common-block-to-bc block-hash.bres h +.bres)))
-++  common-block-to-bc
-  |=  [haz=@ux height=@ud blk=block:bcm]
-  ^-  block:bc
-  :*  haz
-      (block-subsidy height)
-      height
-      %+  turn  txs.blk
-      |=  ct=transaction:bcm
-      ^-  tx:bc
-      (common-tx-to-bc (node-txid ct) ct)
-  ==
-::
-::  +block-subsidy: newly issued sats at .height
-::
-::    The first sats of the coinbase output range, before the fees that
-::    ++handle-block:urb-core accumulates behind them.
-::
-++  block-subsidy
-  |=  height=@ud
-  ^-  @ud
-  (div 5.000.000.000 (bex (div height 210.000)))
-::
-::  +node-txid: the txid of a node-shape transaction
-::
-::    A faithful port of +make-txid:serialization in gwbtc/node: double
-::    SHA-256 over the LEGACY (witness-stripped) serialization.  It works
-::    entirely in the NODE's byte order -- `dat` accumulates with the
-::    first wire byte in the low byte, which is also what +shay consumes
-::    -- so no flip appears anywhere in here.  The result is the ordinary
-::    display-order txid as a number, i.e. the same convention the node's
-::    own /transaction facts and Causeway's custody logs use.
-::
-::    Getting this wrong is silent: a wrong txid still indexes, it just
-::    indexes a satpoint nothing will ever match.  It is pinned against
-::    real mainnet data in tests/lib/lc-attestation.
-::
-++  node-txid
-  |=  ct=transaction:bcm
-  ^-  @ux
-  =/  ser=hexb:bcm  (en-legacy-tx ct)
-  `@ux`(shay 32 (shay wid.ser dat.ser))
-::
-::  +en-node-cat: append .wid bytes of .dat after the bytes already held
-::
-++  en-node-cat
-  |=  [acc=hexb:bcm wid=@ud dat=@]
-  ^-  hexb:bcm
-  [(add wid.acc wid) `@ux`(can 3 ~[[wid.acc dat.acc] [wid dat]])]
-::
-::  +en-node-csiz: Bitcoin's compactsize varint
-::
-++  en-node-csiz
-  |=  [acc=hexb:bcm n=@]
-  ^-  hexb:bcm
-  ?:  (lte n 0xfc)  (en-node-cat acc 1 n)
-  =/  len  (met 3 n)
-  ?:  (lte len 2)  (en-node-cat (en-node-cat acc 1 0xfd) 2 n)
-  ?:  (lte len 4)  (en-node-cat (en-node-cat acc 1 0xfe) 4 n)
-  (en-node-cat (en-node-cat acc 1 0xff) 8 n)
-::
-::  +en-legacy-tx: pre-segwit transaction serialization (no witness)
-::
-++  en-legacy-tx
-  |=  ct=transaction:bcm
-  ^-  hexb:bcm
-  =/  acc=hexb:bcm  (en-node-cat [0 0x0] 4 version.ct)
-  =.  acc  (en-node-csiz acc (lent inputs.ct))
-  =.  acc
-    =/  ins  inputs.ct
-    |-  ^-  hexb:bcm
-    ?~  ins  acc
-    =/  a  (en-node-cat acc 32 txid.i.ins)
-    =.  a  (en-node-cat a 4 vout.i.ins)
-    =.  a  (en-node-csiz a wid.script-sig.i.ins)
-    =.  a  (en-node-cat a wid.script-sig.i.ins dat.script-sig.i.ins)
-    =.  a  (en-node-cat a 4 sequence.i.ins)
-    $(ins t.ins, acc a)
-  =.  acc  (en-node-csiz acc (lent outputs.ct))
-  =.  acc
-    =/  ous  outputs.ct
-    |-  ^-  hexb:bcm
-    ?~  ous  acc
-    =/  a  (en-node-cat acc 8 value.i.ous)
-    =.  a  (en-node-csiz a wid.script-pubkey.i.ous)
-    =.  a  (en-node-cat a wid.script-pubkey.i.ous dat.script-pubkey.i.ous)
-    $(ous t.ous, acc a)
-  (en-node-cat acc 4 locktime.ct)
+  $(acc (~(put by acc) h [[block-hash.bres h] block.bres]))
 ::
 ::  One-shot light-client REQUEST subscriptions.  Each returns the single
 ::  fact cage the node gives before it kicks; the caller +!< s it with the

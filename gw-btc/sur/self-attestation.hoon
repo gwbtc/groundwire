@@ -23,7 +23,7 @@
 ::  is unspendable by construction); the first hop spends an arbitrary
 ::  wallet UTXO.
 ::
-/-  bitcoin, ord, urb
+/-  ord, urb
 |%
 ::  $snapshot: the complete per-identity state committed on-chain.
 ::

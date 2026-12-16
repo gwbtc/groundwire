@@ -1,8 +1,8 @@
 ::  XX would we ever use a wiry.hoon here?
 ::/+  wiry
 ::=>  wiry
-/-  bitcoin, ord
-/+  bscr=btc-script
+/-  ord
+/+  bscr=bitcoin-script
 ::  XX remove this tistar
 =*  sha  ..shax
 ::=|  lac=_&

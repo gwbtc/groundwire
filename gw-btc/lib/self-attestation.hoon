@@ -11,8 +11,8 @@
 ::  xtr entry, which makes the trust boundary deterministic and
 ::  directly testable.
 ::
-/-  bitcoin, ord, urb, sa=self-attestation
-/+  bc=bitcoin, cc=gw-btc-pass, uc=urb-core
+/-  bc=bitcoin-common, ord, urb, sa=self-attestation
+/+  bcu=bitcoin-utils, cc=gw-btc-pass, uc=urb-core
 |%
 ::
 ::  +report: the operator-readable verdict, with each check CLASSIFIED
@@ -821,24 +821,29 @@
   ?~  ops  ~
   sponsor.snapshot.opening:(rear ops)
 ::
+::  +p2tr-xonly: the output key of a P2TR scriptPubKey, if it is one
+::
+::    .spk arrives in wire order, as the light client gives it.
+::
 ++  p2tr-xonly
-  |=  spk=hexb:bitcoin
+  |=  =script-pubkey:bc
   ^-  (unit @ux)
+  =/  spk=byts  (hexb-to-byts:bcu script-pubkey)
   ?.  =(34 wid.spk)  ~
   ?.  =(0x5120 (rsh [3 32] dat.spk))  ~
   `(end [3 32] dat.spk)
 ::
 ++  is-key-path
-  |=  wit=witness:tx:bitcoin
+  |=  wit=witness-stack:bc
   ^-  ?
   ?.  ?=([* ~] wit)  %.n
   |(=(64 wid.i.wit) =(65 wid.i.wit))
 ::
 ++  snag-input
   |=  [idx=@ud =tx:bc]
-  ^-  (unit inputw:tx:bitcoin)
-  ?:  (gte idx (lent is.tx))  ~
-  `(snag idx is.tx)
+  ^-  (unit transaction-input:bc)
+  ?:  (gte idx (lent inputs.tx))  ~
+  `(snag idx inputs.tx)
 ::
 ++  tracked-ok
   |=  [tracked=sont:ord tip=sont:ord entering=(list sont:ord)]
@@ -1075,13 +1080,13 @@
   |-
   ?~  txl  `current
   ?.  =(id.prev txid.current)  ~
-  ?.  (lth vout.current (lent os.prev))  ~
-  =/  spent=output:tx:bitcoin  (snag vout.current os.prev)
+  ?.  (lth vout.current (lent outputs.prev))  ~
+  =/  spent=transaction-output:bc  (snag vout.current outputs.prev)
   ?.  (lth off.current value.spent)  ~
   =/  inp  (snag-input 0 i.txl)
   ?~  inp  ~
-  ?.  =([txid.u.inp pos.u.inp] [txid.current vout.current])  ~
-  =/  landed  (index-to-sont:uc off.current os.i.txl)
+  ?.  =([txid.u.inp vout.u.inp] [txid.current vout.current])  ~
+  =/  landed  (index-to-sont:uc off.current outputs.i.txl)
   ?~  landed  ~
   %=  $
     prev     i.txl
@@ -1104,7 +1109,7 @@
   =/  key=(unit @ux)
     %-  mole
     |.((state-key:cc internal-key.opening snapshot.opening))
-  =/  out=output:tx:bitcoin  (snag vout.landing os.this)
+  =/  out=transaction-output:bc  (snag vout.landing outputs.this)
   =/  onchain  (p2tr-xonly script-pubkey.out)
   :~  :-  (nom idx 'commitment')
       ?&  ?=(^ key)
@@ -1160,7 +1165,7 @@
           tip-unspent=(unit ?)
           tracked=(unit anchor:sa)
           known-public=(set ship)
-          tip-hash=(unit hax:block:bitcoin)
+          tip-hash=(unit block-hash:bc)
       ==
   ^-  result:sa
   =*  who  who.sat
@@ -1186,9 +1191,9 @@
   =.  checks  (snoc checks ['start-txid' =(id.start txid.spawn)])
   ?.  (levy checks |=(c=check:sa ok.c))
     (fail-checks who checks)
-  ?.  (lth vout.spawn (lent os.start))
+  ?.  (lth vout.spawn (lent outputs.start))
     (fail-checks who (snoc checks ['start-vout-range' %.n]))
-  =/  start-out=output:tx:bitcoin  (snag vout.spawn os.start)
+  =/  start-out=transaction-output:bc  (snag vout.spawn outputs.start)
   ?.  (lth off.spawn value.start-out)
     (fail-checks who (snoc checks ['start-off-range' %.n]))
   =.  checks  (snoc checks ['start-vout-range' %.y])
@@ -1228,7 +1233,7 @@
     ::
     =.  checks  (snoc checks ['tip-scanned' ?=(^ tip-unspent)])
     =.  checks  (snoc checks ['tip-unspent' ?~(tip-unspent %.y u.tip-unspent)])
-    =/  tip-out=output:tx:bitcoin  (snag vout.current os.prev)
+    =/  tip-out=transaction-output:bc  (snag vout.current outputs.prev)
     =.  checks
       (snoc checks ['tip-p2tr' ?=(^ (p2tr-xonly script-pubkey.tip-out))])
     ::  the carried pass's messaging key must match the latest
@@ -1323,8 +1328,8 @@
     :+  [who ok checks]
       point
     ?.  ok  0
-    ?.  (lth vout.current (lent os.prev))  0
-    value:(snag vout.current os.prev)
+    ?.  (lth vout.current (lent outputs.prev))  0
+    value:(snag vout.current outputs.prev)
   ?~  txs
     (fail-checks who (snoc checks ['fetch-count' %.n]))
   =*  ent  i.entries
@@ -1337,11 +1342,11 @@
     (fail-checks who (snoc checks [(nom idx 'input-zero') %.n]))
   =.  checks  (snoc checks [(nom idx 'input-zero') %.y])
   =/  continuity=?
-    =([txid.u.inp pos.u.inp] [txid.current vout.current])
+    =([txid.u.inp vout.u.inp] [txid.current vout.current])
   =.  checks  (snoc checks [(nom idx 'continuity') continuity])
-  ?.  &(=(id.prev txid.current) (lth vout.current (lent os.prev)))
+  ?.  &(=(id.prev txid.current) (lth vout.current (lent outputs.prev)))
     (fail-checks who (snoc checks [(nom idx 'prevout-range') %.n]))
-  =/  spent=output:tx:bitcoin  (snag vout.current os.prev)
+  =/  spent=transaction-output:bc  (snag vout.current outputs.prev)
   ::  After the arbitrary first-hop spend, a one-item 64/65-byte witness
   ::  is a key-path proof only when Bitcoin evaluated it against a P2TR
   ::  prevout.  Other witness programs can have the same stack shape.
@@ -1353,7 +1358,7 @@
   =.  checks  (snoc checks [(nom idx 'key-path') keypath])
   =/  off-ok=?  (lth off.current value.spent)
   =.  checks  (snoc checks [(nom idx 'off-range') off-ok])
-  =/  landed  (index-to-sont:uc off.current os.this)
+  =/  landed  (index-to-sont:uc off.current outputs.this)
   =.  checks  (snoc checks [(nom idx 'sat-landed') ?=(^ landed)])
   ?.  ?&  =(txid.ent id.this)
           continuity
