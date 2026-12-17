@@ -1,9 +1,27 @@
 """The post-boot steps, as code.
 
-Each step has a name, a check and an apply, and prints one line.  Steps
-run in order on every start; a step that has succeeded once leaves a
-marker in the pier and is skipped from then on (delete the marker to
-re-run it).
+Most steps are pokes, and the ship runs those itself: python writes them
+into two threads and starts each with a %spider-inline poke, which
+returns as soon as %spider takes it.  The pre thread (sponsor, grubbery
+at /) starts first; the post thread (peer discovery, hi, the group)
+after the light client has its peers.  A thread prints one line a step
+on the ship's console.
+
+The threads lean on Gall: a poke to an agent that is not running yet
+waits in Gall's queue until the agent starts, so a step pokes and moves
+on, with no polling and no wait for the ack.  A thread that does wait,
+as the pre thread does on grubbery, survives a restart of the ship.
+%spider kills every thread when it reloads, on a new %base, and the next
+start asks again.
+
+What a thread cannot do stays in python, as Steps: the wallet sweep signs
+with a key on this machine, and armillary talks to the grubbery shell
+over HTTP.  Each Step has a name, a check and an apply, and prints one
+line.
+
+A step that runs once leaves a marker in the pier and is skipped from
+then on (delete the marker to re-run it).  For a thread step the marker
+means the ship took the thread, not that the step has finished.
 
 Where the step list grows (#174 node defaults, #134 per-app onboarding,
 #133 per-agent setup), it grows here.
@@ -11,12 +29,12 @@ Where the step list grows (#174 node defaults, #134 per-app onboarding,
 
 from __future__ import annotations
 
-import json
 import subprocess
 import time
 from dataclasses import dataclass
 from typing import Callable
 
+from . import noun as N
 from .cli import info, warn
 from .layout import self_argv, spawn_proof
 from .ship import Ship, hoon_hex
@@ -64,58 +82,180 @@ class Step:
     skip: Callable[[Context], bool] | None = None  # nothing to do: decided BEFORE waiting on the ship
 
 
-def _poke(ctx: Context, agent: str, mark: str, vase: str) -> None:
-    ctx.ship.poke(agent, mark, vase, timeout=600)
+# --------------------------------------------------------------- threads --
+#
+# the helpers every thread gets.  a step pokes with +tell and moves on
+# without waiting for the ack: Gall holds a poke to an agent that is not
+# running yet until it starts, and a thread that waited on that ack would
+# hold up every step behind it.  the ack, or a nack, comes back to %spider
+# after the thread has ended, and %spider prints "got agent for
+# non-existent" and drops it.  only +home waits for an ack, because it
+# retries on a nack.
+
+THREAD_CORE = """\
+=>
+  |%
+  ::  +ask: poke one of our agents, wait for the ack, and give back its nack
+  ::
+  ::    strandio's +poke-our fails the thread on a nack instead.
+  ++  ask
+    |=  [dap=term =cage]
+    =/  m  (strand ,(unit tang))
+    ^-  form:m
+    =/  =wire  /gw-setup/[dap]/[p.cage]
+    ;<  ~  bind:m  (send-raw-card %pass wire %agent [our dap] %poke cage)
+    |=  tin=strand-input:strand
+    ?+  in.tin  `[%skip ~]
+        ~  `[%wait ~]
+    ::
+        [~ %agent * %poke-ack *]
+      ?.  =(wire wire.u.in.tin)
+        `[%skip ~]
+      `[%done p.sign.u.in.tin]
+    ==
+  ::  +tell: poke one of our agents and print .what, without waiting for the ack
+  ++  tell
+    |=  [what=tape dap=term =cage]
+    =/  m  (strand ,~)
+    ^-  form:m
+    ;<  ~  bind:m  (send-raw-card %pass /gw-setup/[dap]/[p.cage] %agent [our dap] %poke cage)
+    (say what)
+  ::  +say: one line on the ship's console
+  ++  say
+    |=  msg=tape
+    =/  m  (strand ,~)
+    ^-  form:m
+    %-  (slog leaf+"gw setup: {msg}" ~)
+    (pure:m ~)
+  ::  +home: ask %grubbery for / until its shell is up, .n more times
+  ::
+  ::    %grubbery nacks %bind-root until the shell's router grub is up,
+  ::    which on a first boot is some minutes after the agent starts.
+  ++  home
+    |=  n=@ud
+    =/  m  (strand ,~)
+    ^-  form:m
+    ;<  err=(unit tang)  bind:m  (ask %grubbery noun+!>(%bind-root))
+    ?~  err
+      (say "home: / opens grubbery's launcher; Landscape stays at /apps/landscape")
+    ?:  =(0 n)
+      (say "home: %grubbery refused / for half an hour: its shell is not up")
+    ;<  ~  bind:m  (sleep ~s10)
+    (home (dec n))
+  --
+"""
+
+
+def _tell(what: str, agent: str, mark: str, vase: str) -> str:
+    return f';<  ~  bind:m  (tell "{what}" %{agent} [%{mark} {vase}])\n'
+
+
+@dataclass
+class ShipStep:
+    name: str
+    thread: str                                   # "pre" or "post"
+    hoon: Callable[[Context], str]                # the step's lines of the strand
+    once: bool = True
+    first_boot_only: bool = False
+
+
+def sponsor_hoon(ctx: Context) -> str:
+    h = ctx.sponsor_pass_hex()
+    if not h:
+        return ';<  ~  bind:m  (say "sponsor: no attestation in the proof; the Gevulot app can take one later")\n'
+    return (_tell("sponsor: attestation sent to %gevulot", "gevulot", "noun", f"!>([%ingest-peer {hoon_hex(h)}])")
+            + _tell("sponsor: broadcast asked of %gevulot", "gevulot", "noun", "!>([%distribute ~])")
+            + _tell("sponsor: %gw-btc asked to index from our spawn block", "gw-btc", "noun",
+                    "!>([%index-origin %from-spawn 0 %causeway])"))
+
+
+def grubbery_home_hoon(ctx: Context) -> str:
+    return ";<  ~  bind:m  (home 180)\n"
+
+
+def peer_discovery_hoon(ctx: Context) -> str:
+    if not ctx.ship.cfg.peer_discovery:
+        return ';<  ~  bind:m  (say "peer discovery: left off (the mint unticked it)")\n'
+    return _tell("peer discovery: %gevulot asked to accept the sponsor's pushes",
+                 "gevulot", "noun", "!>([%set-receive %.y])")
+
+
+def hi_hoon(ctx: Context) -> str:
+    return "".join(_tell(f"hi: sent to {who}", "hood", "helm-send-hi", f"!>([{who} ''])")
+                   for who in HI_SHIPS)
+
+
+# off for now: the relay poke, kept for when nostrill wants it again
+# def nostr_relay_hoon(ctx: Context) -> str:
+#     j = json.dumps({"rela": {"add": NOSTR_RELAY}})
+#     return _tell(f"nostr: relay {NOSTR_RELAY}", "nostrill", "json",
+#                  f"!>((need (de:json:html '{j}')))")
+
+
+def gw_group_hoon(ctx: Context) -> str:
+    return _tell(f"groups: asked to join {GW_GROUP_HOST}/{GW_GROUP_NAME}", "groups", "group-join",
+                 f"!>([[{GW_GROUP_HOST} %{GW_GROUP_NAME}] &])")
+
+
+SHIP_STEPS: list[ShipStep] = [
+    ShipStep("sponsor", "pre", sponsor_hoon, once=False),
+    ShipStep("grubbery-home", "pre", grubbery_home_hoon),
+    ShipStep("peer-discovery", "post", peer_discovery_hoon, first_boot_only=True),
+    ShipStep("hi", "post", hi_hoon, once=False),
+    # ShipStep("nostr-relay", "post", nostr_relay_hoon),
+    ShipStep("gw-group", "post", gw_group_hoon),
+]
+
+
+def thread_hoon(ctx: Context, steps: list[ShipStep]) -> str:
+    """The strand for *steps*, as a $shed:khan.  ``our`` comes from the
+    launcher's subject."""
+    return ("=/  m  (strand ,vase)\n^-  form:m\n" + THREAD_CORE
+            + "".join(s.hoon(ctx) for s in steps)
+            + "(pure:m !>(~))\n")
+
+
+def launcher_hoon(tid: str, shed: str) -> str:
+    """A strand that starts *shed* under %spider as *tid* and returns at
+    once: 'started', or 'running' when an earlier start's *tid* is still
+    at work (a thread outlives a restart of the ship)."""
+    return (
+        ";<  =beak  bind:m  get-beak\n"
+        ";<  live=(list (list @ta))  bind:m  (scry (list (list @ta)) /gx/spider/tree/noun)\n"
+        f"?:  (lien live |=(y=(list @ta) =(y ~['{tid}'])))\n"
+        "  (pure:m !>('running'))\n"
+        "=/  sed=shed:khan\n" + shed +
+        f";<  ~  bind:m  (poke-our %spider %spider-inline !>(`inline-args`[~ `'{tid}' beak sed]))\n"
+        "(pure:m !>('started'))\n")
+
+
+def launch(ctx: Context, thread: str, log: Callable[[str], None] | None = None) -> None:
+    """Start the *thread* steps on the ship and return; their lines go to
+    the ship's console, not here."""
+    say = log or info
+    fail = log or warn
+    steps = [s for s in SHIP_STEPS
+             if s.thread == thread
+             and not (s.first_boot_only and not ctx.first_boot)
+             and not (s.once and ctx.ship.marker(s.name).exists())]
+    if not steps:
+        return
+    tid = f"gw-setup-{thread}"
+    try:
+        r = ctx.ship.khan(launcher_hoon(tid, thread_hoon(ctx, steps)), timeout=300)
+    except Exception as e:                           # noqa: BLE001 - every step is optional
+        fail(f"{tid}: {e}; next start")
+        return
+    if N.from_cord(r) == "running":
+        say(f"{tid}: still at work from an earlier start; left alone")
+        return
+    for s in steps:
+        if s.once:
+            ctx.ship.mark(s.name)
+    say(f"{tid}: started on the ship: " + ", ".join(s.name for s in steps))
 
 
 # ---------------------------------------------------------------- steps --
-
-def peer_discovery(ctx: Context) -> str:
-    if not ctx.ship.cfg.peer_discovery:
-        return "peer discovery: left off (the mint unticked it)"
-    _poke(ctx, "gevulot", "noun", "!>([%set-receive %.y])")
-    return "peer discovery: on (%gevulot accepts the sponsor's pushes)"
-
-
-def sponsor_attestation(ctx: Context) -> str:
-    h = ctx.sponsor_pass_hex()
-    if not h:
-        return "sponsor: no attestation in the proof; the Gevulot app can take one later"
-    _poke(ctx, "gevulot", "noun", f"!>([%ingest-peer {hoon_hex(h)}])")
-    _poke(ctx, "gevulot", "noun", "!>([%distribute ~])")
-    _poke(ctx, "gw-btc", "noun", "!>([%index-origin %from-spawn 0 %causeway])")
-    return "sponsor: attestation installed, broadcast asked for, public index from our spawn block"
-
-
-def hi_ships(ctx: Context) -> str:
-    for who in HI_SHIPS:
-        _poke(ctx, "hood", "helm-send-hi", f"!>([{who} ''])")
-    return "hi: sent to " + ", ".join(HI_SHIPS)
-
-
-def grubbery_home(ctx: Context) -> str:
-    """Grubbery's launcher at /, in Landscape's place.  %grubbery refuses
-    the poke until the shell's router grub is up, which on a first boot
-    is some minutes after the agent starts, so keep asking."""
-    for _ in range(30):
-        try:
-            _poke(ctx, "grubbery", "noun", "!>(%bind-root)")
-            return "home: / opens grubbery's launcher; Landscape stays at /apps/landscape"
-        except Exception:                            # noqa: BLE001 - a nack until the shell is up
-            time.sleep(10)
-    raise RuntimeError("%grubbery refused / for five minutes: its shell is not up")
-
-
-def nostr_relay(ctx: Context) -> str:
-    j = json.dumps({"rela": {"add": NOSTR_RELAY}})
-    _poke(ctx, "nostrill", "json", f"!>((need (de:json:html '{j}')))")
-    return f"nostr: relay {NOSTR_RELAY}"
-
-
-def gw_group(ctx: Context) -> str:
-    _poke(ctx, "groups", "group-join", f"!>([[{GW_GROUP_HOST} %{GW_GROUP_NAME}] &])")
-    return f"groups: joining {GW_GROUP_HOST}/{GW_GROUP_NAME}"
-
 
 def _shell_desks(ctx: Context) -> ShipWeb:
     """The shell's forge named and its stock desks (the hatchery holds the
@@ -239,58 +379,19 @@ def armillary(ctx: Context) -> str | None:
     return "armillary: installed and granted; /apps/armillary does not answer yet"
 
 
-def _gall_installed(ctx: Context, dude: str, limit: int = 900, every: int = 5) -> bool:
-    """Wait for "gall: installing %<dude>" in the ship's log, as gw-onboard
-    waited on a line in vere's output.  Gall prints it when it first builds
-    the agent from a desk; for a pill desk that is during the bootstrap.
-    The log grows across restarts, so a line from an earlier start counts.
-    False after *limit* seconds or if vere dies."""
-    line = f"gall: installing %{dude}".encode()
-    waited = 0
-    while True:
-        try:
-            if line in ctx.ship.log.read_bytes():
-                return True
-        except OSError:
-            pass
-        if waited >= limit or not ctx.ship.running():
-            return False
-        time.sleep(every)
-        waited += every
-
-
-def chorus_mcp(ctx: Context) -> str:
-    """%chorus's MCP tools, resources and templates into %mcp-server.  Each
-    import scries %chorus at /x/mcp/<kind>, and a scry into an agent that is
-    not running crashes the poke, so wait on %chorus first.  %chorus serves
-    no /x/mcp/prompts, so there is no prompts import."""
-    if not _gall_installed(ctx, "chorus"):
-        raise RuntimeError("gall has not installed %chorus after 15 minutes")
-    for kind in ("tools", "resources", "templates"):
-        _poke(ctx, "mcp-server", f"import-{kind}", "!>('chorus')")
-    return "mcp: %chorus's tools, resources and templates imported into %mcp-server"
-
-
 def _no_change_key(ctx: Context) -> bool:
     key = _change_key(ctx)
     return not key.exists() or key.stat().st_size == 0
 
 
 STEPS: list[Step] = [
-    Step("peer-discovery", "gevulot", peer_discovery, first_boot_only=True),
-    Step("sponsor", "gevulot", sponsor_attestation, once=False),
-    Step("hi", "hood", hi_ships, once=False),
-    Step("grubbery-home", "grubbery", grubbery_home),
-    Step("nostr-relay", "nostrill", nostr_relay),
-    Step("gw-group", "groups", gw_group),
     Step("wallet-sweep", "gw-btc", wallet_sweep, once=False, skip=_no_change_key),
     Step("armillary", "gw-btc", armillary),
-    Step("chorus-mcp", "mcp-server", chorus_mcp),
 ]
 
 
 def run(ctx: Context, only: set[str] | None = None, log: Callable[[str], None] | None = None) -> None:
-    """Run the steps.  Each prints one line; with *log*, the lines go there
+    """Run the python steps.  Each prints one line; with *log*, the lines go there
     instead (the mint keeps them out of the terminal)."""
     say = log or info
     fail = log or warn
