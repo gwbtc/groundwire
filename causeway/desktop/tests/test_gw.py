@@ -608,6 +608,7 @@ def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
     for attr, v in (("running", True), ("has_desk", False), ("peer_count", 9), ("domain", "")):
         monkeypatch.setattr(Ship, attr, lambda self, *a, v=v: v)
     monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
+    monkeypatch.setattr(commands.populate, "launch", lambda *a, **k: None)
     monkeypatch.setattr(commands, "_setup_log", lambda ship: lambda msg: None)
     monkeypatch.setattr(commands.release, "ensure_on_path", lambda: True)
     ship = Ship(layout.ShipConfig(name=COMET))
@@ -745,6 +746,7 @@ def test_start_vps_says_why_there_is_no_url_and_goes_on(root, monkeypatch, capsy
         monkeypatch.setattr(Ship, attr, lambda self, *a, v=v: v)
     monkeypatch.setattr(commands.domain.os, "geteuid", lambda: 501)
     monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
+    monkeypatch.setattr(commands.populate, "launch", lambda *a, **k: None)
     monkeypatch.setattr(commands.release, "ensure_on_path", lambda: True)
     assert commands._after_start(ship, proof=None, first_boot=False, wait=False, vps=True) == 0
     assert capsys.readouterr().err.splitlines() == ["! port 80 does not reach this comet, which is on port 8088"]
@@ -753,9 +755,10 @@ def test_start_vps_says_why_there_is_no_url_and_goes_on(root, monkeypatch, capsy
 # ---------------------------------------------------------------- populate --
 
 def test_populate_steps_are_named_and_ordered():
-    names = [s.name for s in populate.STEPS]
-    assert names[:3] == ["peer-discovery", "sponsor", "hi"]
-    assert "wallet-sweep" in names and "armillary" in names
+    assert [s.name for s in populate.STEPS] == ["wallet-sweep", "armillary"]
+    assert [(s.thread, s.name) for s in populate.SHIP_STEPS] == [
+        ("pre", "sponsor"), ("pre", "grubbery-home"),
+        ("post", "peer-discovery"), ("post", "hi"), ("post", "gw-group")]
     assert all(s.agent for s in populate.STEPS)
 
 
@@ -773,22 +776,28 @@ def test_a_step_with_nothing_to_do_never_waits_on_the_ship(root, monkeypatch):
     assert waited == ["gw-btc"]
 
 
-def test_chorus_mcp_waits_on_gall_then_imports(tmp_path, monkeypatch):
-    monkeypatch.setattr(layout, "GW_DIR", tmp_path)
-    monkeypatch.setattr(populate.time, "sleep", lambda s: None)
-    (tmp_path / "var").mkdir()
+def test_launch_starts_a_thread_and_marks_its_once_steps(root, monkeypatch):
     ship = Ship(layout.ShipConfig(name="sampel-palnet-sampel-palnet"))
-    pokes = []
-    monkeypatch.setattr(ship, "poke", lambda *a, **k: pokes.append(a))
-    monkeypatch.setattr(ship, "running", lambda: True)
-    ship.log.write_text("gall: installing %mcp-server\n")
-    with pytest.raises(RuntimeError):
-        populate.chorus_mcp(populate.Context(ship=ship))
-    assert pokes == []
-    ship.log.write_text("gall: installing %chorus\n")
-    populate.chorus_mcp(populate.Context(ship=ship))
-    assert [p[1] for p in pokes] == ["import-tools", "import-resources", "import-templates"]
-    assert all(p[0] == "mcp-server" and p[2] == "!>('chorus')" for p in pokes)
+    sent, lines = [], []
+    monkeypatch.setattr(ship, "khan", lambda body, timeout=0: sent.append(body) or N.cord("started"))
+    ctx = populate.Context(ship=ship, first_boot=True)
+    populate.launch(ctx, "post", log=lines.append)
+    assert len(sent) == 1 and "%spider-inline" in sent[0] and "'gw-setup-post'" in sent[0]
+    assert "%group-join" in sent[0] and "%set-receive" in sent[0] and "nostrill" not in sent[0]
+    assert ship.marker("gw-group").exists()
+    assert not ship.marker("hi").exists()
+    # the next start sends only what runs every time
+    populate.launch(populate.Context(ship=ship), "post", log=lines.append)
+    assert "%helm-send-hi" in sent[1] and "%group-join" not in sent[1] and "%set-receive" not in sent[1]
+
+
+def test_launch_leaves_a_thread_still_at_work_alone(root, monkeypatch):
+    ship = Ship(layout.ShipConfig(name="sampel-palnet-sampel-palnet"))
+    lines = []
+    monkeypatch.setattr(ship, "khan", lambda body, timeout=0: N.cord("running"))
+    populate.launch(populate.Context(ship=ship), "pre", log=lines.append)
+    assert not ship.marker("grubbery-home").exists()
+    assert lines == ["gw-setup-pre: still at work from an earlier start; left alone"]
 
 
 # --------------------------------------------------------------------- cli --
