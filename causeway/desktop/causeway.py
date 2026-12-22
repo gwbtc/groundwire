@@ -17,10 +17,10 @@ import os
 import platform
 import re
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 
@@ -328,10 +328,7 @@ def psbt_bytes_to_base64(data: bytes) -> str | None:
     Wallets disagree: Sparrow's Save Transaction writes raw binary
     (`psbt\xff...`) for .psbt, base64 text for "as text", and hex in some
     export paths; a clipboard paste arrives with newlines and stray spaces.
-    The TUI once emptied its own input box on the binary case and then
-    reported "Invalid PSBT magic" -- embit's message for an EMPTY string --
-    which named the symptom and hid the cause.  One normalizer, and the
-    caller says which form it saw."""
+    One normalizer, and the caller says which form it saw."""
     import base64 as _b64
     if not data:
         return None
@@ -357,58 +354,6 @@ def psbt_bytes_to_base64(data: bytes) -> str | None:
     except Exception:  # noqa: BLE001
         pass
     return None
-
-
-def paste_from_clipboard() -> str | None:
-    """Read the system clipboard, or None.  Mirror of copy_to_clipboard: a
-    full-screen TUI owns the mouse, so a signed PSBT is as unpasteable as
-    the unsigned one was uncopyable."""
-    system = platform.system()
-    cmds = []
-    if system == "Darwin":
-        cmds.append(["pbpaste"])
-    elif system == "Linux":
-        if "microsoft" in platform.uname().release.lower():
-            cmds.append(["powershell.exe", "-command", "Get-Clipboard"])
-        if os.environ.get("WAYLAND_DISPLAY"):
-            cmds.append(["wl-paste", "--no-newline"])
-        cmds.append(["xclip", "-selection", "clipboard", "-o"])
-        cmds.append(["xsel", "--clipboard", "--output"])
-    for cmd in cmds:
-        if shutil.which(cmd[0]):
-            try:
-                r = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=5)
-                return r.stdout
-            except (subprocess.SubprocessError, OSError):
-                continue
-    return None
-
-
-def copy_to_clipboard(text: str) -> bool:
-    """Copy text to the system clipboard. Returns True on success."""
-    system = platform.system()
-    cmds_to_try = []
-    if system == "Darwin":
-        cmds_to_try.append(["pbcopy"])
-    elif system == "Linux":
-        # Check for WSL
-        if "microsoft" in platform.uname().release.lower():
-            cmds_to_try.append(["clip.exe"])
-        # Wayland
-        if os.environ.get("WAYLAND_DISPLAY"):
-            cmds_to_try.append(["wl-copy"])
-        # X11 fallbacks
-        cmds_to_try.append(["xclip", "-selection", "clipboard"])
-        cmds_to_try.append(["xsel", "--clipboard", "--input"])
-
-    for cmd in cmds_to_try:
-        if shutil.which(cmd[0]):
-            try:
-                subprocess.run(cmd, input=text, text=True, check=True, timeout=5)
-                return True
-            except (subprocess.SubprocessError, OSError):
-                continue
-    return False
 
 
 # =========================================================================
@@ -653,15 +598,40 @@ SPAWN_BASE_VB = 111          # 1 key-path input + sat output + overhead (build_s
 FEE_RATE_FALLBACK = 2        # sat/vB if the estimate is unreachable (the old default)
 FEE_RATE_OVERHEAD = 1        # sat/vB above "next block" so we are not the marginal tx
 IDENTITY_SAT_VALUE = 1_000   # what a spawn puts on the identity sat when there is change
+MEMPOOL_TIMEOUT = 20         # seconds to wait for any one mempool.space lookup
+FEE_LOOKUP_TIMEOUT = 10      # seconds to wait for the fee estimate before using the fallback
 SWEEP_KEEP = 5_000           # what `causeway sweep` leaves with the recovery phrase (see the sweep section)
+
+
+def _within(seconds: float, fn):
+    """fn(), or TimeoutError once `seconds` have passed.  A requests timeout
+    does not bound the whole call: it applies to each of a host's addresses
+    in turn, and mempool.space has eight."""
+    box: dict = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except Exception as e:  # raised again below, in the caller's thread
+            box["error"] = e
+    # a daemon, so a call that is still waiting does not hold up our exit
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if "error" in box:
+        raise box["error"]
+    if "value" not in box:
+        raise TimeoutError(f"no answer in {seconds:g} seconds")
+    return box["value"]
 
 
 def recommended_fee_rate(mempool_base: str = MEMPOOL_API_URL) -> tuple[int, str]:
     """(sat/vB, where it came from): the mempool's next-block estimate plus
     FEE_RATE_OVERHEAD, never below FEE_RATE_FALLBACK.  Falls back to the
-    constant, saying so, when the estimate cannot be fetched."""
+    constant, saying so, when the estimate cannot be fetched in time."""
+    print("\n  Checking fees...", flush=True)
     try:
-        fees = mempool_get("/v1/fees/recommended", base=mempool_base)
+        fees = _within(FEE_LOOKUP_TIMEOUT, lambda: mempool_get("/v1/fees/recommended", base=mempool_base))
         fastest = int(fees["fastestFee"])
     except Exception as e:  # network, shape, anything: the mint must not die here
         return FEE_RATE_FALLBACK, f"mempool estimate unavailable ({e}); using {FEE_RATE_FALLBACK} sat/vB"
@@ -3043,10 +3013,18 @@ def _hardened(n: int) -> int:
     return n | 0x80000000
 
 
+# what mempool_get raises when nothing answers, as opposed to an http error
+UNREACHABLE = (requests.ConnectionError, requests.Timeout, TimeoutError)
+
+
 def mempool_get(path: str, *, base: str = MEMPOOL_API_URL) -> list | dict:
-    r = requests.get(f"{base}{path}", timeout=20)
-    r.raise_for_status()
-    return r.json()
+    """GET `path`, giving up after MEMPOOL_TIMEOUT seconds in all.  The short
+    connect timeout leaves time to try the host's next address."""
+    def get() -> list | dict:
+        r = requests.get(f"{base}{path}", timeout=(3, MEMPOOL_TIMEOUT))
+        r.raise_for_status()
+        return r.json()
+    return _within(MEMPOOL_TIMEOUT, get)
 
 
 def scan_addresses(
@@ -3059,6 +3037,7 @@ def scan_addresses(
     """Walk the first n addresses of change 0 and 1, return a flat list of UTXOs.
 
     Each entry includes: {address, scriptpubkey, xonly, path, txid, vout, value, status}.
+    When the API does not answer at all, the rest of the addresses are skipped.
     """
     found: list[dict] = []
     for change, n in ((0, n_receive), (1, n_change)):
@@ -3066,6 +3045,9 @@ def scan_addresses(
             addr, spk, xonly, path = source.derive_address(change, i)
             try:
                 utxos = mempool_get(f"/address/{addr}/utxo", base=mempool_base)
+            except UNREACHABLE as e:
+                print(f"  warning: could not reach {mempool_base}: {e}")
+                return found
             except Exception as e:
                 print(f"  warning: failed to fetch UTXOs for {addr}: {e}")
                 continue
@@ -3876,7 +3858,15 @@ def cmd_finalize(proofs, feed, wait, poll_interval, mempool_base,
         if not txid:
             raise click.UsageError(f"{path} has no commit_txid — was its tx broadcast?")
         while True:
-            status = mempool_get(f"/tx/{txid}", base=mempool_base).get("status", {})
+            try:
+                status = mempool_get(f"/tx/{txid}", base=mempool_base).get("status", {})
+            except UNREACHABLE as e:
+                if not wait:
+                    raise
+                # the wait can last an hour: an outage must not end it
+                print(f"  warning: could not reach {mempool_base}: {e}")
+                time.sleep(poll_interval)
+                continue
             if status.get("confirmed"):
                 break
             if not wait:
@@ -4887,32 +4877,6 @@ def prompt_existing_mnemonic() -> str:
             print(f"  {e.message}. Try again.")
         except Exception:  # noqa: BLE001
             print("  Not a valid BIP-39 phrase (checksum failed). Check the words and try again.")
-
-
-def qr_ascii(text: str) -> str:
-    """Render `text` as a QR code in unicode half-blocks -- one char per
-    module wide, half a line tall, compact enough for a TUI panel.
-
-    Funding an address is the one moment when a phone wallet is most likely
-    to be the sender, and a QR needs no clipboard at all -- which matters
-    because a full-screen TUI captures the mouse, so select-to-copy silently
-    stops working at exactly that screen.
-    """
-    import qrcode
-    qr = qrcode.QRCode(border=1, error_correction=qrcode.constants.ERROR_CORRECT_L)
-    qr.add_data(text)
-    qr.make(fit=True)
-    m = qr.get_matrix()
-    if len(m) % 2:
-        m = m + [[False] * len(m[0])]
-    out = []
-    for y in range(0, len(m), 2):
-        row = []
-        for x in range(len(m[0])):
-            top, bot = m[y][x], m[y + 1][x]
-            row.append("█" if top and bot else "▀" if top else "▄" if bot else " ")
-        out.append("".join(row))
-    return "\n".join(out)
 
 
 def require_miner(miner: str) -> None:

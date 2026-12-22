@@ -99,7 +99,7 @@ def pill_file(pill: str = "") -> Path:
 
 
 def gw_bin() -> Path:
-    """How to run ourselves again (``gw causeway ...``, the TUI, a unit)."""
+    """How to run ourselves again (``gw causeway ...``, a unit)."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable)
     return Path(sys.executable)

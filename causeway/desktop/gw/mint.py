@@ -16,12 +16,11 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
-from . import net, nyms
+from . import nyms
 from .cli import good, info, step, warn
-from .layout import GwError, MEMPOOL_API, boot_feed, ensure_layout, miner_bin, mint_dir, self_argv, validate_patp
+from .layout import GwError, boot_feed, ensure_layout, miner_bin, mint_dir, self_argv, validate_patp
 
 
 def _tty() -> bool:
@@ -76,50 +75,8 @@ def mint(args) -> int:
     return 0
 
 
-def _wants_tui(args) -> bool:
-    """The interface cannot take these flags, so any of them means prompts."""
-    prompts = (args.headless or args.invite or args.resume or args.assume_saved or args.phrase_file)
-    return _tty() and not prompts
-
-
 def _spawn(args, md: Path, raw: Path) -> Path:
-    """Run Causeway's spawn (TUI or prompts); return the proof path."""
-    ui = "tui" if _wants_tui(args) else "cli"
-    if ui == "tui":
-        step("Minting your comet")
-        marker = md / ".mint-start"
-        marker.touch()
-        time.sleep(1)
-        env = dict(os.environ, CAUSEWAY_SPONSOR=args.sponsor or "", CAUSEWAY_FIEF=args.fief or "",
-                   CAUSEWAY_OUTPUT_DIR=str(md), CAUSEWAY_HANDOFF="1")
-        subprocess.run(self_argv() + ["causeway-tui"], env=env)
-        cands = sorted((p for p in md.glob("*-spawn*.proof.json") if p.stat().st_mtime > marker.stat().st_mtime),
-                       key=lambda p: p.stat().st_mtime, reverse=True)
-        proof = None
-        for cand in cands:
-            feedf = cand.with_suffix(".feed")
-            if not feedf.exists() or feedf.stat().st_size == 0:
-                continue
-            txid = _proof_txid(cand)
-            if txid and _tx_seen(txid):
-                proof = cand
-                break
-            proof = proof or cand
-        if proof is None:
-            raise GwError("the interface exited without completing a spawn; run `gw mint` again, or "
-                          "`gw mint --headless` for the prompt flow.")
-        if not _tx_seen(_proof_txid(proof) or ""):
-            name = proof.name.split("-spawn")[0].lstrip("~")
-            raise GwError("the spawn transaction was built but the network has not seen it:\n"
-                          f"      {_proof_txid(proof)}\n    Nothing was spent. If your "
-                          "wallet did broadcast it, wait a minute and finish by hand:\n"
-                          f"      gw causeway finalize {proof} --feed-file {proof.with_suffix('.feed')} "
-                          f"--out-feed {boot_feed(name)}\n    then  gw start {name}")
-        feedf = proof.with_suffix(".feed")
-        raw.write_bytes(feedf.read_bytes())
-        os.chmod(raw, 0o600)
-        return proof
-
+    """Run Causeway's spawn, which prompts; return the proof path."""
     step("Minting your comet")
     cmd = self_argv() + ["causeway", "spawn", "generate", "--output-dir", str(md), "--out-feed", str(raw),
                          "--miner", str(miner_bin())]
@@ -145,23 +102,6 @@ def _spawn(args, md: Path, raw: Path) -> Path:
     if not proofs:
         raise GwError(f"no spawn proof found in {md}")
     return proofs[0]
-
-
-def _proof_txid(p: Path) -> str:
-    try:
-        return str(json.loads(p.read_text()).get("commit_txid", ""))
-    except Exception:
-        return ""
-
-
-def _tx_seen(txid: str) -> bool:
-    if not txid:
-        return False
-    try:
-        with net.urlopen(f"{MEMPOOL_API}/tx/{txid}/status", timeout=10) as r:
-            return r.status == 200
-    except Exception:
-        return False
 
 
 def _mine_unattested(out: Path) -> str:

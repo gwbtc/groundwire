@@ -755,21 +755,16 @@ def cmd_invite(args) -> int:
         cmd = ["invite", "create"] + (["--no-wait"] if args.dont_wait else [])
     else:
         cmd = ["invite", "show", args.code]
-    return cmd_causeway("causeway", cmd)
+    return cmd_causeway(cmd)
 
 
 # ----------------------------------------------------------------- causeway --
 
-def cmd_causeway(which: str, rest: list[str]) -> int:
-    """Hand the process to Causeway's click CLI or its TUI, in this interpreter."""
+def cmd_causeway(rest: list[str]) -> int:
+    """Hand the process to Causeway's click CLI, in this interpreter."""
     here = str(Path(__file__).resolve().parent.parent)
     if here not in sys.path:
         sys.path.insert(0, here)
-    if which == "causeway-tui":
-        import causeway_tui
-        sys.argv = ["causeway-tui"] + rest
-        causeway_tui.main()
-        return 0
     import causeway
     sys.argv = ["causeway"] + rest
     try:
