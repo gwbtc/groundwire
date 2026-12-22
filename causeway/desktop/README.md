@@ -91,7 +91,7 @@ causeway spawn generate --invite <CODE>
 ```
 
 The code is 32 random bytes with a version byte and a checksum. Those bytes
-seed a BIP-32 wallet (raw seed, the way `%spv-wallet` treats a `%q` seed)
+seed a BIP-32 wallet (raw seed, the way the nex wallet treats a `%q` seed)
 whose first BIP-86 address the inviter funds, so **the code is the sats:
 anyone holding it can spend them**. Pass it over a channel you would pass
 money over. The invitee's Causeway derives the same wallet, spends that UTXO
