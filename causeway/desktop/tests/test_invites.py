@@ -91,6 +91,20 @@ def test_recommended_fee_rate_falls_back_when_the_estimate_is_unreachable(monkey
     assert "unavailable" in how
 
 
+def test_recommended_fee_rate_does_not_wait_long(monkeypatch, capsys):
+    import threading
+    import time
+    release = threading.Event()
+    monkeypatch.setattr(cw, "mempool_get", lambda path, base=None: release.wait(30))
+    monkeypatch.setattr(cw, "FEE_LOOKUP_TIMEOUT", 0.1)
+    start = time.time()
+    rate, how = cw.recommended_fee_rate("http://stub")
+    release.set()
+    assert time.time() - start < 5
+    assert rate == cw.FEE_RATE_FALLBACK and "no answer in 0.1 seconds" in how
+    assert "Checking fees" in capsys.readouterr().out
+
+
 def test_spawn_fee_matches_what_the_builder_charges():
     """The estimate the inviter is quoted must be the fee build_spawn_psbt
     actually deducts, or the quoted minimum is a lie."""

@@ -20,6 +20,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 
@@ -597,15 +598,39 @@ SPAWN_BASE_VB = 111          # 1 key-path input + sat output + overhead (build_s
 FEE_RATE_FALLBACK = 2        # sat/vB if the estimate is unreachable (the old default)
 FEE_RATE_OVERHEAD = 1        # sat/vB above "next block" so we are not the marginal tx
 IDENTITY_SAT_VALUE = 1_000   # what a spawn puts on the identity sat when there is change
+FEE_LOOKUP_TIMEOUT = 10      # seconds to wait for the fee estimate before using the fallback
 SWEEP_KEEP = 5_000           # what `causeway sweep` leaves with the recovery phrase (see the sweep section)
+
+
+def _within(seconds: float, fn):
+    """fn(), or TimeoutError once `seconds` have passed.  A requests timeout
+    does not bound the whole call: it applies to each of a host's addresses
+    in turn, and mempool.space has eight."""
+    box: dict = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except Exception as e:  # raised again below, in the caller's thread
+            box["error"] = e
+    # a daemon, so a call that is still waiting does not hold up our exit
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if "error" in box:
+        raise box["error"]
+    if "value" not in box:
+        raise TimeoutError(f"no answer in {seconds:g} seconds")
+    return box["value"]
 
 
 def recommended_fee_rate(mempool_base: str = MEMPOOL_API_URL) -> tuple[int, str]:
     """(sat/vB, where it came from): the mempool's next-block estimate plus
     FEE_RATE_OVERHEAD, never below FEE_RATE_FALLBACK.  Falls back to the
-    constant, saying so, when the estimate cannot be fetched."""
+    constant, saying so, when the estimate cannot be fetched in time."""
+    print("\n  Checking fees...", flush=True)
     try:
-        fees = mempool_get("/v1/fees/recommended", base=mempool_base)
+        fees = _within(FEE_LOOKUP_TIMEOUT, lambda: mempool_get("/v1/fees/recommended", base=mempool_base))
         fastest = int(fees["fastestFee"])
     except Exception as e:  # network, shape, anything: the mint must not die here
         return FEE_RATE_FALLBACK, f"mempool estimate unavailable ({e}); using {FEE_RATE_FALLBACK} sat/vB"
