@@ -270,7 +270,7 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
     log = _setup_log(ship)
     ctx = populate.Context(ship=ship, proof=proof, first_boot=first_boot)
     with LogWindow(ship.log):
-        populate.run(ctx, only={"peer-discovery", "sponsor", "hi"}, log=log)
+        populate.launch(ctx, "pre", log=log)
         if not ship.has_desk("node"):
             log("this release has no %node desk: the comet is up, but it cannot reach Bitcoin")
         else:
@@ -285,9 +285,9 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
                     log(f"handed {n} peer addresses to the light client")
                 except Exception as e:                       # noqa: BLE001
                     log(f"peer seeding: {e}")
-        populate.run(ctx, only={"grubbery-home", "nostr-relay", "gw-group", "wallet-sweep",
-                                "armillary", "chorus-mcp"},
-                     log=log)
+        populate.launch(ctx, "post", log=log)
+        populate.run(ctx, log=log)
+        populate.confirm(ctx)
     good(f"{who[0].upper()}{who[1:]} is set up")
     if vps:
         heading(f"Getting {who} a url")
