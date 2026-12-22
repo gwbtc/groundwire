@@ -1087,12 +1087,19 @@ def test_a_mint_ends_after_finalize(minting, monkeypatch, capsys):
     assert _minted() == new and f"gw start {new}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("argv, tui", [([], True), (["--sponsor", "x"], True), (["--invite", "x"], False),
-                                       (["--headless"], False), (["--resume"], False)])
-def test_a_prompt_flag_skips_the_interface(argv, tui, monkeypatch):
+@pytest.mark.parametrize("argv", [["mint"], ["mint", "--headless"]])
+def test_a_mint_prompts_at_a_terminal(argv, minting, monkeypatch):
     from gw import mint
+    ran = []
+
+    def spawn(cmd, **k):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1)
     monkeypatch.setattr(mint, "_tty", lambda: True)
-    assert mint._wants_tui(cli.build_parser().parse_args(["mint", *argv])) == tui
+    monkeypatch.setattr(mint.subprocess, "run", spawn)
+    with pytest.raises(SystemExit):
+        cli.main(argv)
+    assert len(ran) == 1 and ran[0][-9:-6] == ["causeway", "spawn", "generate"]
 
 
 def test_boot_flags_are_not_mint_flags():

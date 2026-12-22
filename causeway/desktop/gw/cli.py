@@ -256,7 +256,7 @@ def build_parser() -> Parser:
     #                help="vanity: mine n names and pick one; each takes as long as an ordinary mint")
     # s.add_argument("--pick", type=int, default=0, metavar="<i>",
     #                help="with --candidates, take the i-th name without asking")
-    s.add_argument("--headless", action="store_true", help="prompts instead of the full-screen interface")
+    s.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)      # its old name for the default
     s.add_argument("--assume-saved", action="store_true", help="skip the seed phrase read-back (scripted runs)")
     s.add_argument("--phrase-file", default="", metavar="<path>",
                    help="also write the seed phrase to this 0600 file (unattended runs)")
