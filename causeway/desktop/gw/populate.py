@@ -1,18 +1,23 @@
-"""The post-boot steps, as code.
+"""The setup steps, as code.
 
-Most steps are pokes, and the ship runs those itself: python writes them
-into two threads and starts each with a %spider-inline poke, which
-returns as soon as %spider takes it.  The pre thread (sponsor, grubbery
-at /) starts first; the post thread (peer discovery, hi, the group)
-after the light client has its peers.  A thread prints one line a step
-on the ship's console.
+They run in three places.
 
-The threads lean on Gall: a poke to an agent that is not running yet
-waits in Gall's queue until the agent starts, so a step pokes and moves
-on, with no polling and no wait for the ack.  A thread that does wait,
-as the pre thread does on grubbery, survives a restart of the ship.
-%spider kills every thread when it reloads, on a new %base, and the next
-start asks again.
+The boot prop holds what a new comet needs once: peer discovery, hi, the
+group, and the light client's first peers.  It is one more event at the
+end of the boot sequence (vere's --prop-file), and the event starts a
+thread.  vere drops what the boot sends out, so the thread sleeps before
+its first step: only a live vere wakes it.  A boot happens once, so these
+steps need no markers, and a pier that is already there never gets them.
+
+The setup thread holds what the ship can do alone but may have to do
+again: the sponsor's attestation, and grubbery at /.  python starts it on
+every start with a %spider-inline poke, which returns as soon as %spider
+takes it.  It survives a restart of the ship.  %spider kills every thread
+when it reloads, on a new %base, and the next start asks again.
+
+Both print one line a step on the ship's console.  Both lean on Gall: a
+poke to an agent that is not running yet waits in Gall's queue until the
+agent starts, so a step pokes and moves on, with no wait for the ack.
 
 What a thread cannot do stays in python, as Steps: the wallet sweep signs
 with a key on this machine, and armillary talks to the grubbery shell
@@ -20,10 +25,9 @@ over HTTP.  Each Step has a name, a check and an apply, and prints one
 line.
 
 A step that runs once leaves a marker in the pier and is skipped from
-then on (delete the marker to re-run it).  For a thread step the marker
-means the ship took the thread, not that the step has finished; a step
-that can fail after that has a check, and gets its marker only once the
-check says it is done.
+then on (delete the marker to re-run it).  A thread step that can fail
+after %spider takes the thread has a check, and gets its marker only once
+the check says it is done.
 
 Where the step list grows (#174 node defaults, #134 per-app onboarding,
 #133 per-agent setup), it grows here.
@@ -38,8 +42,9 @@ from typing import Callable
 
 from . import noun as N
 from .cli import info, warn
-from .layout import self_argv, spawn_proof
-from .ship import Ship, hoon_hex
+from .connsock import khan_eval_task
+from .layout import ShipConfig, self_argv, spawn_proof
+from .ship import Ship, hoon_hex, ip_hoon, strand
 from .web import ShipWeb
 
 HI_SHIPS = ("~tyr", "~daplyd")
@@ -144,6 +149,19 @@ THREAD_CORE = """\
       (say "home: %grubbery refused / for half an hour: its shell is not up")
     ;<  ~  bind:m  (sleep ~s10)
     (home (dec n))
+  ::  +connect: hand the light client its peers, 25 at a time
+  ++  connect
+    |=  ips=(list @ux)
+    =/  m  (strand ,~)
+    =|  n=@ud
+    |-  ^-  form:m
+    ?~  ips  (say "peers: handed {<n>} addresses to the light client")
+    ;<  err=(unit tang)  bind:m
+      (ask %bitcoin-client bitcoin-client-action+!>([%connect-peer %ipv4 i.ips 8.333]))
+    ;<  ~  bind:m
+      ?.  =(24 (mod n 25))  (pure:(strand ,~) ~)
+      (sleep ~s10)
+    $(ips t.ips, n +(n))
   --
 """
 
@@ -155,10 +173,8 @@ def _tell(what: str, agent: str, mark: str, vase: str) -> str:
 @dataclass
 class ShipStep:
     name: str
-    thread: str                                   # "pre" or "post"
     hoon: Callable[[Context], str]                # the step's lines of the strand
     once: bool = True
-    first_boot_only: bool = False
     done: Callable[[Ship], bool] | None = None    # ask the ship; the marker waits for a yes
 
 
@@ -189,18 +205,6 @@ def grubbery_has_home(ship: Ship) -> bool:
         "&(=([~ /] binding) =([%app %grubbery] action))\n") == 0
 
 
-def peer_discovery_hoon(ctx: Context) -> str:
-    if not ctx.ship.cfg.peer_discovery:
-        return ';<  ~  bind:m  (say "peer discovery: left off (the mint unticked it)")\n'
-    return _tell("peer discovery: %gevulot asked to accept the sponsor's pushes",
-                 "gevulot", "noun", "!>([%set-receive %.y])")
-
-
-def hi_hoon(ctx: Context) -> str:
-    return "".join(_tell(f"hi: sent to {who}", "hood", "helm-send-hi", f"!>([{who} ''])")
-                   for who in HI_SHIPS)
-
-
 # off for now: the relay poke, kept for when nostrill wants it again
 # def nostr_relay_hoon(ctx: Context) -> str:
 #     j = json.dumps({"rela": {"add": NOSTR_RELAY}})
@@ -208,18 +212,10 @@ def hi_hoon(ctx: Context) -> str:
 #                  f"!>((need (de:json:html '{j}')))")
 
 
-def gw_group_hoon(ctx: Context) -> str:
-    return _tell(f"groups: asked to join {GW_GROUP_HOST}/{GW_GROUP_NAME}", "groups", "group-join",
-                 f"!>([[{GW_GROUP_HOST} %{GW_GROUP_NAME}] &])")
-
-
 SHIP_STEPS: list[ShipStep] = [
-    ShipStep("sponsor", "pre", sponsor_hoon, once=False),
-    ShipStep("grubbery-home", "pre", grubbery_home_hoon, done=grubbery_has_home),
-    ShipStep("peer-discovery", "post", peer_discovery_hoon, first_boot_only=True),
-    ShipStep("hi", "post", hi_hoon, once=False),
-    # ShipStep("nostr-relay", "post", nostr_relay_hoon),
-    ShipStep("gw-group", "post", gw_group_hoon),
+    ShipStep("sponsor", sponsor_hoon, once=False),
+    ShipStep("grubbery-home", grubbery_home_hoon, done=grubbery_has_home),
+    # ShipStep("nostr-relay", nostr_relay_hoon),
 ]
 
 
@@ -245,11 +241,11 @@ def launcher_hoon(tid: str, shed: str) -> str:
         "(pure:m !>('started'))\n")
 
 
-def confirm(ctx: Context, thread: str = "") -> None:
+def confirm(ctx: Context) -> None:
     """Mark the thread steps that the ship says are done.  One that is not
     keeps no marker, so the next start sends it again."""
     for s in SHIP_STEPS:
-        if s.done is None or (thread and s.thread != thread) or ctx.ship.marker(s.name).exists():
+        if s.done is None or ctx.ship.marker(s.name).exists():
             continue
         try:
             if s.done(ctx.ship):
@@ -258,19 +254,17 @@ def confirm(ctx: Context, thread: str = "") -> None:
             continue
 
 
-def launch(ctx: Context, thread: str, log: Callable[[str], None] | None = None) -> None:
-    """Start the *thread* steps on the ship and return; their lines go to
-    the ship's console, not here."""
+def launch(ctx: Context, log: Callable[[str], None] | None = None) -> None:
+    """Start the setup thread on the ship and return; its lines go to the
+    ship's console, not here."""
     say = log or info
     fail = log or warn
-    confirm(ctx, thread)
+    confirm(ctx)
     steps = [s for s in SHIP_STEPS
-             if s.thread == thread
-             and not (s.first_boot_only and not ctx.first_boot)
-             and not (s.once and ctx.ship.marker(s.name).exists())]
+             if not (s.once and ctx.ship.marker(s.name).exists())]
     if not steps:
         return
-    tid = f"gw-setup-{thread}"
+    tid = "gw-setup"
     try:
         r = ctx.ship.khan(launcher_hoon(tid, thread_hoon(ctx, steps)), timeout=300)
     except Exception as e:                           # noqa: BLE001 - every step is optional
@@ -283,6 +277,33 @@ def launch(ctx: Context, thread: str, log: Callable[[str], None] | None = None) 
         if s.once and s.done is None:
             ctx.ship.mark(s.name)
     say(f"{tid}: started on the ship: " + ", ".join(s.name for s in steps))
+
+
+# ------------------------------------------------------------- boot prop --
+
+def boot_hoon(cfg: ShipConfig, ips: list[str]) -> str:
+    """The boot prop's strand.  The first sleep ends when vere is live.  The
+    second lets first_boot() hand the ship to the service manager, which
+    restarts it, before the light client dials anyone."""
+    on = cfg.peer_discovery
+    steps = _tell(f"peer discovery: %gevulot told to {'accept' if on else 'ignore'} the sponsor's pushes",
+                  "gevulot", "noun", f"!>([%set-receive {'%.y' if on else '%.n'}])")
+    for who in HI_SHIPS:
+        steps += _tell(f"hi: sent to {who}", "hood", "helm-send-hi", f"!>([{who} ''])")
+    steps += _tell(f"groups: asked to join {GW_GROUP_HOST}/{GW_GROUP_NAME}", "groups", "group-join",
+                   f"!>([[{GW_GROUP_HOST} %{GW_GROUP_NAME}] &])")
+    if ips:
+        steps += (";<  ~  bind:m  (sleep ~m1)\n"
+                  f";<  ~  bind:m  (connect ~[{' '.join(ip_hoon(ip) for ip in ips)}])\n")
+    return strand(THREAD_CORE + ";<  ~  bind:m  (sleep ~s1)\n" + steps + "(pure:m !>(~))\n")
+
+
+def boot_prop(cfg: ShipConfig, ips: list[str]) -> bytes:
+    """A jammed [%prop name %hind (list ovum)] for vere's --prop-file: one
+    event, which has %khan run the strand.  A strand that fails costs its
+    steps; an event the ship cannot read would cost the boot."""
+    event = (N.path("k", "gw-setup"), khan_eval_task(boot_hoon(cfg, ips)))
+    return N.jam((N.tas("prop"), (N.tas("gw-setup"), (N.tas("hind"), N.nlist([event])))))
 
 
 # ---------------------------------------------------------------- steps --

@@ -16,7 +16,7 @@ from . import noun as N
 from .cli import ACCENT, BOLD, NC, LogWindow, good, info, kv, step, warn
 from .layout import (GW_DIR, GwError, ShipConfig, boot_feed, ensure_layout, find_ship, foreign_pier,
                      list_ships, mint_dir, minted_ships, pick_ship, pill_file, platform_tag, release_info, self_argv, spawn_proof,
-                     validate_patp, vere_bin)
+                     validate_patp, var_dir, vere_bin)
 from .ship import GoofError, Ship, strand
 
 MIN_FREE_GB = 20
@@ -147,11 +147,18 @@ def first_boot(cfg: ShipConfig, feed: str, proof: dict | None, wait: bool, pill:
     cfg.http_port = _free_http_port(cfg.http_port)
     ship.log.parent.mkdir(parents=True, exist_ok=True)
     ship.log.write_text("")
+    ips = peers.for_boot(cfg.name)
+    if not ips:
+        warn("found no Bitcoin peers for the light client: DNS seeding returned nothing")
+    prop = var_dir() / f"{cfg.name}-boot.jam"
+    prop.write_bytes(populate.boot_prop(cfg, ips))
     # the first boot is a plain process: the service unit takes over once the
     # pier exists, with the restart form (no -c/-w/-G/-B)
     with LogWindow(ship.log, from_start=True) as window:
-        ship.spawn_detached(ship.fresh_argv(feed, boot_pill, gateway))
+        ship.spawn_detached(ship.fresh_argv(feed, boot_pill, gateway, prop))
         ship.wait_pier()
+        prop.unlink()                   # vere read it before it made the pier
+        peers.note_used(cfg.name, ips)
         ship.settle()
         window.path = ship.log
         cfg.save()
@@ -270,22 +277,7 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
     log = _setup_log(ship)
     ctx = populate.Context(ship=ship, proof=proof, first_boot=first_boot)
     with LogWindow(ship.log):
-        populate.launch(ctx, "pre", log=log)
-        if not ship.has_desk("node"):
-            log("this release has no %node desk: the comet is up, but it cannot reach Bitcoin")
-        else:
-            have = ship.peer_count() if not first_boot else 0
-            if have and have >= 8:
-                # a restart keeps its peers; an address handed over twice
-                # is wasted (the client blacklists a burned seed for days)
-                log(f"the light client already has {have} peers; not re-seeding")
-            else:
-                try:
-                    n = peers.seed(ship, log=log)
-                    log(f"handed {n} peer addresses to the light client")
-                except Exception as e:                       # noqa: BLE001
-                    log(f"peer seeding: {e}")
-        populate.launch(ctx, "post", log=log)
+        populate.launch(ctx, log=log)
         populate.run(ctx, log=log)
         populate.confirm(ctx)
     good(f"{who[0].upper()}{who[1:]} is set up")
