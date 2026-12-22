@@ -43,6 +43,13 @@ def _render_goof(goof) -> str:
         return repr(goof)
 
 
+def khan_eval_task(hoon_body: str):
+    """The %khan task that evals a strand body: what khan_eval() asks for over
+    the socket, for a caller that puts the event somewhere else."""
+    return (N.tas("fyrd"), (N.tas("base"), (N.tas("khan-eval"), (N.tas("noun"), (
+        N.tas("ted-eval"), (N.cord(hoon_body), SPIDER_BEAMS))))))
+
+
 class ConnSock:
     def __init__(self, pier: Path, timeout: float = 120.0):
         self.sock_path = Path(pier) / ".urb" / "conn.sock"

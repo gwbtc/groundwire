@@ -141,8 +141,11 @@ def test_a_first_boot_moves_its_files_in_once_vere_has_made_the_pier(tmp_path, m
     cfg = layout.ShipConfig(name=COMET)
     pier = tmp_path / "piers" / COMET
 
+    monkeypatch.setattr(peers, "for_boot", lambda name: ["8.8.8.8"])
+
     def vere(self, argv):
         assert not pier.exists()                # or vere would refuse
+        assert pathlib.Path(argv[argv.index("--prop-file") + 1]).read_bytes() == populate.boot_prop(cfg, ["8.8.8.8"])
         (pier / ".urb").mkdir(parents=True)
     monkeypatch.setattr(Ship, "spawn_detached", vere)
     monkeypatch.setattr(commands.service, "kind", lambda: "detached")
@@ -151,6 +154,7 @@ def test_a_first_boot_moves_its_files_in_once_vere_has_made_the_pier(tmp_path, m
     assert commands.first_boot(cfg, "0w0", {}, wait=False) == 0
     assert {f.name for f in pier.iterdir()} == {".gw", ".urb", "mint", "ship.log", "ship.toml"}
     assert (pier / "mint" / f"{COMET}-boot.feed").exists()
+    assert peers._used_file(COMET).read_text() == "8.8.8.8\n"
     assert [f.name for f in (tmp_path / "var").rglob("*") if f.is_file()] == []
 
 
@@ -758,9 +762,7 @@ def test_start_vps_says_why_there_is_no_url_and_goes_on(root, monkeypatch, capsy
 
 def test_populate_steps_are_named_and_ordered():
     assert [s.name for s in populate.STEPS] == ["wallet-sweep", "armillary"]
-    assert [(s.thread, s.name) for s in populate.SHIP_STEPS] == [
-        ("pre", "sponsor"), ("pre", "grubbery-home"),
-        ("post", "peer-discovery"), ("post", "hi"), ("post", "gw-group")]
+    assert [s.name for s in populate.SHIP_STEPS] == ["sponsor", "grubbery-home"]
     assert all(s.agent for s in populate.STEPS)
 
 
@@ -778,19 +780,28 @@ def test_a_step_with_nothing_to_do_never_waits_on_the_ship(root, monkeypatch):
     assert waited == ["gw-btc"]
 
 
-def test_launch_starts_a_thread_and_marks_its_once_steps(root, monkeypatch):
-    ship = Ship(layout.ShipConfig(name="sampel-palnet-sampel-palnet"))
-    sent, lines = [], []
-    monkeypatch.setattr(ship, "khan", lambda body, timeout=0: sent.append(body) or N.cord("started"))
-    ctx = populate.Context(ship=ship, first_boot=True)
-    populate.launch(ctx, "post", log=lines.append)
-    assert len(sent) == 1 and "%spider-inline" in sent[0] and "'gw-setup-post'" in sent[0]
-    assert "%group-join" in sent[0] and "%set-receive" in sent[0] and "nostrill" not in sent[0]
-    assert ship.marker("gw-group").exists()
-    assert not ship.marker("hi").exists()
-    # the next start sends only what runs every time
-    populate.launch(populate.Context(ship=ship), "post", log=lines.append)
-    assert "%helm-send-hi" in sent[1] and "%group-join" not in sent[1] and "%set-receive" not in sent[1]
+def _boot_prop_hoon(cfg, ips):
+    """The strand inside a boot prop, after checking the noun around it: vere
+    skips a prop it cannot read, and a bad event would stop the boot."""
+    prop, (name, (tier, events)) = N.cue(populate.boot_prop(cfg, ips))
+    assert [N.from_tas(x) for x in (prop, name, tier)] == ["prop", "gw-setup", "hind"]
+    (wire, task), = N.list_iter(events)
+    assert [N.from_tas(k) for k in N.list_iter(wire)] == ["k", "gw-setup"]
+    fyrd, (desk, (ted, (out, (mark, (body, beams))))) = task
+    assert [N.from_tas(x) for x in (fyrd, desk, ted, out, mark)] == ["fyrd", "base", "khan-eval", "noun", "ted-eval"]
+    assert beams == SPIDER_BEAMS
+    return N.from_cord(body)
+
+
+def test_the_boot_prop_holds_what_a_new_comet_needs_once():
+    cfg = layout.ShipConfig(name=COMET)
+    hoon = _boot_prop_hoon(cfg, ["8.8.8.8", "192.0.2.1"])
+    order = [hoon.index(x) for x in ("(sleep ~s1)", "[%set-receive %.y]", "%helm-send-hi", "%group-join",
+                                     "(sleep ~m1)", "(connect ~[0x808.0808 0xc000.0201])")]
+    assert order == sorted(order)
+    cfg.peer_discovery = False              # %gevulot may start with it on, so say no outright
+    hoon = _boot_prop_hoon(cfg, [])
+    assert "[%set-receive %.n]" in hoon and "(connect ~[" not in hoon
 
 
 def test_grubbery_home_is_sent_until_the_ship_has_it(root, monkeypatch):
@@ -807,12 +818,12 @@ def test_grubbery_home_is_sent_until_the_ship_has_it(root, monkeypatch):
     monkeypatch.setattr(ship, "khan", khan)
     ctx = populate.Context(ship=ship)
     for _ in range(2):
-        populate.launch(ctx, "pre", log=lambda msg: None)
+        populate.launch(ctx, log=lambda msg: None)
         assert "(home 180)" in sent.pop() and not ship.marker("grubbery-home").exists()
     bound[0] = 0
     populate.confirm(ctx)
     assert ship.marker("grubbery-home").exists()
-    populate.launch(ctx, "pre", log=lambda msg: None)
+    populate.launch(ctx, log=lambda msg: None)
     assert "(home 180)" not in sent.pop()
 
 
@@ -820,9 +831,9 @@ def test_launch_leaves_a_thread_still_at_work_alone(root, monkeypatch):
     ship = Ship(layout.ShipConfig(name="sampel-palnet-sampel-palnet"))
     lines = []
     monkeypatch.setattr(ship, "khan", lambda body, timeout=0: N.cord("running"))
-    populate.launch(populate.Context(ship=ship), "pre", log=lines.append)
+    populate.launch(populate.Context(ship=ship), log=lines.append)
     assert not ship.marker("grubbery-home").exists()
-    assert lines == ["gw-setup-pre: still at work from an earlier start; left alone"]
+    assert lines == ["gw-setup: still at work from an earlier start; left alone"]
 
 
 # --------------------------------------------------------------------- cli --

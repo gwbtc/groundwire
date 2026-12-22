@@ -191,10 +191,13 @@ class Ship:
         args += ["--http-port", str(self.cfg.http_port), str(self.pier)]
         return args
 
-    def fresh_argv(self, feed: str, pill: Path, gateway: str = "") -> list[str]:
+    def fresh_argv(self, feed: str, pill: Path, gateway: str = "",
+                   prop: Path | None = None) -> list[str]:
         args = [str(vere_bin()), "-t", "--loom", str(self.cfg.loom),
                 "-c", str(self.pier), "-w", self.name, "-G", feed, "-B", str(pill),
                 "--http-port", str(self.cfg.http_port), "--gateway", gateway or DEFAULT_GATEWAY]
+        if prop:
+            args += ["--prop-file", str(prop)]
         if self.cfg.ames_port:
             args += ["-p", str(self.cfg.ames_port)]
         return args

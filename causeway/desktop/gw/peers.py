@@ -73,16 +73,32 @@ def pool_left(name: str) -> int:
     return sum(1 for ip in _read(_pool_file()) if ip not in used)
 
 
-def take(name: str, n: int) -> list[str]:
+def pick(name: str, n: int) -> list[str]:
     """Addresses this ship has not been handed before: a burned seed stays
     blacklisted on the ship for days."""
     used = set(_read(_used_file(name)))
-    ips = [ip for ip in _read(_pool_file()) if ip not in used][:n]
+    return [ip for ip in _read(_pool_file()) if ip not in used][:n]
+
+
+def note_used(name: str, ips: list[str]) -> None:
     if ips:
         _used_file(name).parent.mkdir(mode=0o700, exist_ok=True)
         with open(_used_file(name), "a") as fh:
             fh.write("\n".join(ips) + "\n")
+
+
+def take(name: str, n: int) -> list[str]:
+    ips = pick(name, n)
+    note_used(name, ips)
     return ips
+
+
+def for_boot(name: str, n: int = 150) -> list[str]:
+    """Addresses for a new ship's boot prop.  They are not noted as used: that
+    file is in the pier, and vere refuses a pier directory that exists."""
+    if pool_left(name) < n:
+        pool_fill(6)
+    return pick(name, n)
 
 
 def add_peers(ship: Ship, ips: list[str], timeout: float = 300.0) -> str:
