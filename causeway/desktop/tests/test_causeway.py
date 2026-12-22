@@ -835,6 +835,21 @@ def test_finalize_bakes_the_funding_height_into_the_spawn_opening(tmp_path, monk
     assert _xtr_start_height(int(out["xtr_hex"], 16)) == FUNDING_HEIGHT
 
 
+def test_finalize_waits_through_an_outage(tmp_path, monkeypatch):
+    calls = _stub_mempool(monkeypatch)
+    answer, down = cw.mempool_get, [TimeoutError("no answer"), cw.requests.ConnectionError("refused")]
+
+    def flaky(path, base=None):
+        if down:
+            raise down.pop()
+        return answer(path, base)
+    monkeypatch.setattr(cw, "mempool_get", flaky)
+    path = tmp_path / "spawn.json"
+    cw.write_proof_json(_spawn_proof(), str(path))
+    cw.cmd_finalize.callback(proofs=(str(path),), feed=None, wait=True, poll_interval=0, mempool_base="stub")
+    assert calls and cw.load_proof_json(str(path))["block_height"] == SPAWN_HEIGHT
+
+
 # ---------------------------------------------------------------------------
 # Routability: Causeway refuses to mint an unroutable comet
 #

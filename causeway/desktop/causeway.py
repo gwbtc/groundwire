@@ -598,6 +598,7 @@ SPAWN_BASE_VB = 111          # 1 key-path input + sat output + overhead (build_s
 FEE_RATE_FALLBACK = 2        # sat/vB if the estimate is unreachable (the old default)
 FEE_RATE_OVERHEAD = 1        # sat/vB above "next block" so we are not the marginal tx
 IDENTITY_SAT_VALUE = 1_000   # what a spawn puts on the identity sat when there is change
+MEMPOOL_TIMEOUT = 20         # seconds to wait for any one mempool.space lookup
 FEE_LOOKUP_TIMEOUT = 10      # seconds to wait for the fee estimate before using the fallback
 SWEEP_KEEP = 5_000           # what `causeway sweep` leaves with the recovery phrase (see the sweep section)
 
@@ -3012,10 +3013,18 @@ def _hardened(n: int) -> int:
     return n | 0x80000000
 
 
+# what mempool_get raises when nothing answers, as opposed to an http error
+UNREACHABLE = (requests.ConnectionError, requests.Timeout, TimeoutError)
+
+
 def mempool_get(path: str, *, base: str = MEMPOOL_API_URL) -> list | dict:
-    r = requests.get(f"{base}{path}", timeout=20)
-    r.raise_for_status()
-    return r.json()
+    """GET `path`, giving up after MEMPOOL_TIMEOUT seconds in all.  The short
+    connect timeout leaves time to try the host's next address."""
+    def get() -> list | dict:
+        r = requests.get(f"{base}{path}", timeout=(3, MEMPOOL_TIMEOUT))
+        r.raise_for_status()
+        return r.json()
+    return _within(MEMPOOL_TIMEOUT, get)
 
 
 def scan_addresses(
@@ -3028,6 +3037,7 @@ def scan_addresses(
     """Walk the first n addresses of change 0 and 1, return a flat list of UTXOs.
 
     Each entry includes: {address, scriptpubkey, xonly, path, txid, vout, value, status}.
+    When the API does not answer at all, the rest of the addresses are skipped.
     """
     found: list[dict] = []
     for change, n in ((0, n_receive), (1, n_change)):
@@ -3035,6 +3045,9 @@ def scan_addresses(
             addr, spk, xonly, path = source.derive_address(change, i)
             try:
                 utxos = mempool_get(f"/address/{addr}/utxo", base=mempool_base)
+            except UNREACHABLE as e:
+                print(f"  warning: could not reach {mempool_base}: {e}")
+                return found
             except Exception as e:
                 print(f"  warning: failed to fetch UTXOs for {addr}: {e}")
                 continue
@@ -3845,7 +3858,15 @@ def cmd_finalize(proofs, feed, wait, poll_interval, mempool_base,
         if not txid:
             raise click.UsageError(f"{path} has no commit_txid — was its tx broadcast?")
         while True:
-            status = mempool_get(f"/tx/{txid}", base=mempool_base).get("status", {})
+            try:
+                status = mempool_get(f"/tx/{txid}", base=mempool_base).get("status", {})
+            except UNREACHABLE as e:
+                if not wait:
+                    raise
+                # the wait can last an hour: an outage must not end it
+                print(f"  warning: could not reach {mempool_base}: {e}")
+                time.sleep(poll_interval)
+                continue
             if status.get("confirmed"):
                 break
             if not wait:

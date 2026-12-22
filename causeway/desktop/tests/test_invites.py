@@ -105,6 +105,30 @@ def test_recommended_fee_rate_does_not_wait_long(monkeypatch, capsys):
     assert "Checking fees" in capsys.readouterr().out
 
 
+def test_mempool_get_bounds_the_whole_lookup(monkeypatch):
+    import threading
+    release = threading.Event()
+    monkeypatch.setattr(cw.requests, "get", lambda url, timeout: release.wait(30))
+    monkeypatch.setattr(cw, "MEMPOOL_TIMEOUT", 0.1)
+    with pytest.raises(TimeoutError):
+        cw.mempool_get("/tx/x", base="http://stub")
+    release.set()
+
+
+@pytest.mark.parametrize("error, asked", [(TimeoutError("no answer"), 1), (cw.requests.ConnectionError("refused"), 1),
+                                          (cw.requests.HTTPError("429"), 7)])
+def test_a_scan_stops_when_nothing_answers(error, asked, monkeypatch, capsys):
+    calls = []
+
+    def boom(path, base=None):
+        calls.append(path)
+        raise error
+    monkeypatch.setattr(cw, "mempool_get", boom)
+    _root, source = cw.invite_wallet(b"\x01" * 32)
+    assert cw.scan_addresses(source, n_receive=5, n_change=2, mempool_base="http://stub") == []
+    assert len(calls) == asked == capsys.readouterr().out.count("warning")
+
+
 def test_spawn_fee_matches_what_the_builder_charges():
     """The estimate the inviter is quoted must be the fee build_spawn_psbt
     actually deducts, or the quoted minimum is a lie."""
