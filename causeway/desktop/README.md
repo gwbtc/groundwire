@@ -1,6 +1,6 @@
 # Causeway (Desktop)
 
-CLI + TUI for Groundwire comet spawning and management on the **kelvin-9**
+CLI for Groundwire comet spawning and management on the **kelvin-9**
 (`%gw-btc`, OP_RETURN) confidential-comets protocol.
 
 Causeway **generates and holds the wallet itself** and signs every transaction
@@ -38,8 +38,7 @@ pip install -e .
 Then:
 
 ```bash
-causeway --help           # CLI
-causeway-tui              # Textual terminal UI
+causeway --help
 ```
 
 ## The whole CLI
@@ -53,7 +52,6 @@ causeway-tui              # Textual terminal UI
 | `causeway publish <proof…>` | declassify: put the comet's whole attestation packet on chain in an OP_RETURN |
 | `causeway proof show <path>` | pretty-print a `proof.json` |
 | `causeway proof verify <path>` | check a `proof.json` for internal consistency and (by default) against its on-chain tx |
-| `causeway-tui` | Textual terminal UI over the same flows |
 
 There is **no `causeway mine`** — mining happens inside `spawn generate`,
 via the external `comet_miner` binary (see `--miner`).
@@ -164,16 +162,6 @@ and any rekey proofs after it) and the feed. Back both up like a wallet.
 Both are written 0600. The wallet seed phrase controls the coins and nothing
 else: there is no blind and no second phrase. The spawn satpoint sits in the pass's `dat` in plaintext.
 
-### The TUI
-
-`causeway-tui` (or `~/.groundwire/causeway tui`) is the screen-based flow, and
-it is the **default face of `boot.sh --mint`** at a terminal: the installer
-launches it with the sponsor/fief/work-dir passed through `CAUSEWAY_*`
-environment variables, you complete the spawn in the interface, and when you
-quit, the installer picks the proof and feed off disk and carries on with
-finalize + boot. `--headless`, `--resume`, or the absence of a tty
-all fall back to the prompt-based CLI flow below.
-
 ### Headless / agent use
 
 Every flow runs without a terminal. The contract:
@@ -239,8 +227,8 @@ causeway rekey --point '~sampel-palnet' --prior-proof ~sampel-palnet-spawn.proof
   --new-pass-hex <NEW_PASS_HEX> [--breach]
 ```
 
-`--point` accepts a **mnemonym** (`.routine.inhale.…`) or a @p; the CLI and TUI
-render comet IDs as mnemonyms (the @p is shown alongside as the machine form and
+`--point` accepts a **mnemonym** (`.routine.inhale.…`) or a @p; the CLI
+renders comet IDs as mnemonyms (the @p is shown alongside as the machine form and
 used for filenames). The encoder + wordlist are vendored from
 [gwbtc/mnemonyms](https://github.com/gwbtc/mnemonyms) under `desktop/vendor/`.
 

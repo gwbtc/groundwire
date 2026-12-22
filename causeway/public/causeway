@@ -1,9 +1,9 @@
 #!/bin/bash
 #
-# causeway -- launcher for the Causeway CLI/TUI shipped inside a Groundwire
+# causeway -- launcher for the Causeway CLI shipped inside a Groundwire
 # release tarball.
 #
-# Causeway is Python and has real dependencies (embit, pynacl, textual...), so
+# Causeway is Python and has real dependencies (embit, pynacl, requests...), so
 # it cannot just be dropped in beside the binaries the way gw-vere and
 # comet_miner are.  This builds a private virtualenv next to itself on first
 # run and re-execs into it.  Subsequent runs cost one `test -x`.
@@ -15,7 +15,6 @@
 # Usage is exactly the CLI's:
 #     ./causeway --help
 #     ./causeway spawn generate --sponsor ~sampel-palnet
-#     ./causeway tui                      # the Textual interface
 #
 set -euo pipefail
 
@@ -52,10 +51,9 @@ find_python() {
 # one would keep running the old code with no sign that it had -- so a stamp
 # mismatch rebuilds rather than trusting that the directory looks right.
 # The stamp covers EVERY file in causeway-src, not just causeway.py.  It was
-# sha256(causeway.py) alone, so a release that changed only causeway_tui.py
-# -- which is exactly what removing a TUI screen looks like -- left the stamp
-# unchanged, the venv unrebuilt, and the OLD TUI still running out of
-# site-packages after the new source had landed on disk.  Sort the file
+# sha256(causeway.py) alone, so a release that changed only another file left
+# the stamp unchanged, the venv unrebuilt, and the OLD code still running out
+# of site-packages after the new source had landed on disk.  Sort the file
 # list so the stamp is order-independent across filesystems.
 _shatool="$(command -v sha256sum || command -v shasum)"
 _shaflag=""; [ "${_shatool##*/}" = "shasum" ] && _shaflag="-a 256"
@@ -94,12 +92,5 @@ fi
 # "comet miner not found".  Exported, not passed, so `causeway-src` invoked
 # by hand under this launcher's environment behaves the same way.
 export GROUNDWIRE_HOME="$HERE"
-
-# `causeway tui` is not a click subcommand -- the TUI is its own entry point.
-# Accepting it here means users have one name to remember instead of two.
-if [ "${1:-}" = "tui" ]; then
-  shift
-  exec "$VENV/bin/causeway-tui" "$@"
-fi
 
 exec "$VENV/bin/causeway" "$@"

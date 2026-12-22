@@ -997,16 +997,6 @@ def test_rekey_no_route_allows_a_deliberate_strand(tmp_path, monkeypatch):
     assert seen["sponsor"] is None
 
 
-def test_tui_spawn_and_rekey_go_through_the_routability_gate():
-    """The TUI is a third mint path; it must not bypass the refusal."""
-    pytest.importorskip("textual")
-    import inspect
-    import causeway_tui as tui
-    assert "assert_routable" in inspect.getsource(tui.SpawnMethodScreen.on_button_pressed)
-    assert "assert_routable" in inspect.getsource(tui.MiningScreen.run_mine)
-    assert "assert_routable" in inspect.getsource(tui.ManageFormScreen)
-
-
 # ---------------------------------------------------------------------------
 # The in-band %anew hand-off: the dojo poke `causeway finalize` prints.
 #
@@ -2462,11 +2452,10 @@ def test_parse_fief_arg_none_is_carry_forward():
 # ---------------------------------------------------------------------------
 # Fief at spawn
 #
-# `--fief` was a rekey-only option, and the TUI could not set a fief at all
-# (its rekey screen hardcoded carry-forward).  So the only way to give a comet
-# a static endpoint was to mint it and then spend a SECOND on-chain
-# transaction -- which bit hardest on the one identity that always needs one,
-# a sponsor, because peers reach a confidential comet through its sponsor.
+# `--fief` was a rekey-only option.  So the only way to give a comet a static
+# endpoint was to mint it and then spend a SECOND on-chain transaction --
+# which bit hardest on the one identity that always needs one, a sponsor,
+# because peers reach a confidential comet through its sponsor.
 #
 # gwmint.py has been able to do this since the beginning, and the two encoders
 # must agree byte for byte or a comet minted by one is unverifiable to a
@@ -2584,85 +2573,6 @@ def test_printed_commands_quote_their_patp():
 
 
 
-def test_tui_env_prefill(monkeypatch):
-    import causeway_tui as tui
-    monkeypatch.setenv("CAUSEWAY_SPONSOR", "~sampel-palnet")
-    monkeypatch.setenv("CAUSEWAY_FIEF", "1.2.3.4:5678")
-    monkeypatch.setenv("CAUSEWAY_OUTPUT_DIR", "/tmp/mintdir")
-    monkeypatch.setenv("CAUSEWAY_HANDOFF", "1")
-    st = tui.env_prefill(tui.FlowState())
-    assert st.sponsor_input == "~sampel-palnet"
-    assert st.fief_input == "1.2.3.4:5678"
-    assert st.output_dir == "/tmp/mintdir"
-    assert st.handoff is True
-
-
-
-def test_tui_handoff_never_defaults_on():
-    import importlib
-    import causeway_tui as tui
-    for var in ("CAUSEWAY_SPONSOR", "CAUSEWAY_FIEF", "CAUSEWAY_OUTPUT_DIR", "CAUSEWAY_HANDOFF"):
-        os.environ.pop(var, None)
-    for var in ("CAUSEWAY_EXISTING_COMET", "CAUSEWAY_EXISTING_KIND"):
-        os.environ.pop(var, None)
-    st = tui.env_prefill(tui.FlowState())
-    #  handoff must never default on; the sponsor field defaults to the
-    #  visible Groundwire prefill (test_default_sponsor_is_loud_and_editable)
-    assert st.handoff is False and st.sponsor_input == cw.DEFAULT_SPONSOR
-
-
-def test_qr_ascii_renders_an_address():
-    """The funding screen's QR: half-block render, rectangular, deterministic,
-    and different inputs give different codes (i.e. the data actually lands
-    in the matrix -- a constant block would pass a shape-only check)."""
-    a = cw.qr_ascii("bc1p20sp5gnlkfavn8ww7cvd9f2unjlhc9udxpav8q7u3mumewytvahqqmxn5e")
-    b = cw.qr_ascii("bc1qdifferentaddressxxxxxxxxxxxxxxxxxxxxx")
-    lines = a.split("\n")
-    assert 10 < len(lines) < 30
-    assert all(len(l) == len(lines[0]) for l in lines)
-    assert set("".join(lines)) <= set("█▀▄ ")
-    assert a == cw.qr_ascii("bc1p20sp5gnlkfavn8ww7cvd9f2unjlhc9udxpav8q7u3mumewytvahqqmxn5e")
-    assert a != b
-
-
-def test_tui_funding_screen_resumes_polling_after_pop():
-    """Popping back from "Scan now" must restart the poll worker.
-
-    on_mount fires once per screen instance; the resume path is
-    on_screen_resume, and it must be guarded so the success path (utxo
-    already picked, MiningScreen pushed) does not restart polling and push a
-    second MiningScreen.  Source-level pin: the handler exists, resets
-    _superseded, restarts the worker, and checks picked_utxo first.
-    """
-    import causeway_tui as tui
-    import inspect
-    src = inspect.getsource(tui.WaitForFundingScreen)
-    assert "def on_screen_resume" in src
-    resume = src[src.index("def on_screen_resume"):]
-    resume = resume[:resume.index("def poll_worker")]
-    assert "picked_utxo" in resume          # the success-path guard
-    assert "_superseded = False" in resume  # polling can actually restart
-    assert "poll_worker()" in resume        # and does
-
-
-def test_tui_panels_scroll_when_the_window_is_small():
-    """Every screen panel must cap at the viewport and scroll internally.
-
-    align: center middle with content taller than the terminal CLIPS THE TOP
-    unreachably in Textual, and a fixed-size panel hides its bottom buttons —
-    found live when the QR pushed the funding screen past a small window's
-    height and "there was no way to scroll down."
-    """
-    import causeway_tui as tui
-    import inspect
-    import re
-    src = inspect.getsource(tui)
-    rules = re.findall(r"#panel \{[^}]*\}", src)
-    assert rules, "no #panel rules found"
-    for r in rules:
-        assert "max-height: 100%" in r and "overflow-y: auto" in r, r
-
-
 def test_proof_json_is_written_0600(tmp_path):
     """proof.json is half the identity bundle and gets the same 0600 treatment
     as the feed."""
@@ -2763,9 +2673,7 @@ def test_canonical_check_is_kelvin_agnostic():
 
 def test_psbt_bytes_to_base64_accepts_every_wallet_export_form():
     """Sparrow's Save Transaction writes RAW BINARY for .psbt; other paths give
-    base64 (possibly line-wrapped) or hex.  The TUI once emptied its own box
-    on the binary case and reported embit's error for an empty string --
-    'Invalid PSBT magic' -- which named the symptom and hid the cause."""
+    base64 (possibly line-wrapped) or hex."""
     import base64
     from embit import psbt as P
     from embit.transaction import Transaction, TransactionInput, TransactionOutput
@@ -2869,27 +2777,6 @@ def test_cli_flows_write_the_proof_before_signing():
         assert 0 <= window.index("write_proof_json(") < sign, anchor
 
 
-def test_tui_psbt_screen_writes_proof_and_feed_at_build_and_watches_the_chain():
-    """The TUI's PSBT screen: proof + feed hit disk when the transaction is
-    BUILT (a crash in the 10-60 minute confirmation wait used to lose the
-    feed of a comet already on chain), and Causeway signs in-process with the
-    generated wallet — the only custody path."""
-    import causeway_tui as tui
-    import inspect
-    src = inspect.getsource(tui.PsbtBuildScreen)
-    build = src[src.index("def build_psbt"):src.index("def _advance_once")]
-    assert "p.tx.txid().hex()" in build and "cw.write_proof_json(proof, proof_path)" in build
-    assert "cw.write_feed_file(" in build and "state.feed" in build
-    # Causeway holds the only seed, so the screen signs in-process
-    assert "sign_with(root)" in build
-    assert "watch_chain_worker" not in src   # external-wallet watcher is gone
-    # broadcast does not re-write the proof (it is already there) and goes
-    # through the single-advance guard
-    bcast = src[src.index("def broadcast_worker"):]
-    assert "write_proof_json" not in bcast and "self._advance_once(" in bcast
-
-
-
 def test_boot_hints_print_a_runnable_path(monkeypatch, tmp_path):
     """`boot.sh` bare is on nobody's PATH: the first user to paste the
     baked-feed hint got 'zsh: command not found: boot.sh'.  Every printed
@@ -2914,25 +2801,16 @@ def test_boot_hints_print_a_runnable_path(monkeypatch, tmp_path):
 
 
 
-def test_default_sponsor_is_loud_and_editable(monkeypatch):
+def test_default_sponsor_is_loud():
     """The routing default: no sponsor, no fief, no --no-route -> Groundwire's
-    sponsor, ANNOUNCED (CLI) or VISIBLE in the field (TUI) -- a user must
-    never learn whose sponsor they got from the chain.  Anything explicit
-    wins; --no-route still means none."""
+    sponsor, ANNOUNCED -- a user must never learn whose sponsor they got from
+    the chain.  Anything explicit wins; --no-route still means none."""
     assert cw.apply_default_sponsor(None, None, False) == (cw.DEFAULT_SPONSOR, True)
     assert cw.apply_default_sponsor("~zod", None, False) == ("~zod", False)
     assert cw.apply_default_sponsor(None, "1.2.3.4:5", False) == (None, False)
     assert cw.apply_default_sponsor(None, None, True) == (None, False)
     # the default resolves to a real ship atom (a typo here strands every mint)
     assert cw.resolve_sponsor(cw.DEFAULT_SPONSOR) is not None
-    # TUI: prefilled when nothing else set; env still wins
-    import causeway_tui as tui
-    for var in ("CAUSEWAY_SPONSOR", "CAUSEWAY_FIEF", "CAUSEWAY_OUTPUT_DIR",
-                "CAUSEWAY_HANDOFF", "CAUSEWAY_EXISTING_COMET", "CAUSEWAY_EXISTING_KIND"):
-        monkeypatch.delenv(var, raising=False)
-    assert tui.env_prefill(tui.FlowState()).sponsor_input == cw.DEFAULT_SPONSOR
-    monkeypatch.setenv("CAUSEWAY_SPONSOR", "~sampel-palnet")
-    assert tui.env_prefill(tui.FlowState()).sponsor_input == "~sampel-palnet"
     # both CLI flows run the default through the same helper
     import inspect
     src = inspect.getsource(cw)
@@ -2966,7 +2844,7 @@ def test_rekey_psbt_signs_and_finalizes_with_merkle_tweak():
         funding_path=path, funding_fingerprint=fp,
         snapshot={"life": 1, "rift": 0, "key": 0xABCD, "sponsor": None, "fief": None},
         network="main")
-    proof["commit_txid"] = p_spawn.tx.txid().hex()  # the TUI stamps this post-build
+    proof["commit_txid"] = p_spawn.tx.txid().hex()  # stamped post-build
 
     new_snap = dict(proof["snapshot"], life=2, key=0x1234)
     p_rekey, _ = cw.build_rekey_psbt(prior_proof=proof, new_snapshot=new_snap)

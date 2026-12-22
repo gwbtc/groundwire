@@ -17,7 +17,6 @@ import os
 import platform
 import re
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
@@ -328,10 +327,7 @@ def psbt_bytes_to_base64(data: bytes) -> str | None:
     Wallets disagree: Sparrow's Save Transaction writes raw binary
     (`psbt\xff...`) for .psbt, base64 text for "as text", and hex in some
     export paths; a clipboard paste arrives with newlines and stray spaces.
-    The TUI once emptied its own input box on the binary case and then
-    reported "Invalid PSBT magic" -- embit's message for an EMPTY string --
-    which named the symptom and hid the cause.  One normalizer, and the
-    caller says which form it saw."""
+    One normalizer, and the caller says which form it saw."""
     import base64 as _b64
     if not data:
         return None
@@ -357,58 +353,6 @@ def psbt_bytes_to_base64(data: bytes) -> str | None:
     except Exception:  # noqa: BLE001
         pass
     return None
-
-
-def paste_from_clipboard() -> str | None:
-    """Read the system clipboard, or None.  Mirror of copy_to_clipboard: a
-    full-screen TUI owns the mouse, so a signed PSBT is as unpasteable as
-    the unsigned one was uncopyable."""
-    system = platform.system()
-    cmds = []
-    if system == "Darwin":
-        cmds.append(["pbpaste"])
-    elif system == "Linux":
-        if "microsoft" in platform.uname().release.lower():
-            cmds.append(["powershell.exe", "-command", "Get-Clipboard"])
-        if os.environ.get("WAYLAND_DISPLAY"):
-            cmds.append(["wl-paste", "--no-newline"])
-        cmds.append(["xclip", "-selection", "clipboard", "-o"])
-        cmds.append(["xsel", "--clipboard", "--output"])
-    for cmd in cmds:
-        if shutil.which(cmd[0]):
-            try:
-                r = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=5)
-                return r.stdout
-            except (subprocess.SubprocessError, OSError):
-                continue
-    return None
-
-
-def copy_to_clipboard(text: str) -> bool:
-    """Copy text to the system clipboard. Returns True on success."""
-    system = platform.system()
-    cmds_to_try = []
-    if system == "Darwin":
-        cmds_to_try.append(["pbcopy"])
-    elif system == "Linux":
-        # Check for WSL
-        if "microsoft" in platform.uname().release.lower():
-            cmds_to_try.append(["clip.exe"])
-        # Wayland
-        if os.environ.get("WAYLAND_DISPLAY"):
-            cmds_to_try.append(["wl-copy"])
-        # X11 fallbacks
-        cmds_to_try.append(["xclip", "-selection", "clipboard"])
-        cmds_to_try.append(["xsel", "--clipboard", "--input"])
-
-    for cmd in cmds_to_try:
-        if shutil.which(cmd[0]):
-            try:
-                subprocess.run(cmd, input=text, text=True, check=True, timeout=5)
-                return True
-            except (subprocess.SubprocessError, OSError):
-                continue
-    return False
 
 
 # =========================================================================
@@ -4887,32 +4831,6 @@ def prompt_existing_mnemonic() -> str:
             print(f"  {e.message}. Try again.")
         except Exception:  # noqa: BLE001
             print("  Not a valid BIP-39 phrase (checksum failed). Check the words and try again.")
-
-
-def qr_ascii(text: str) -> str:
-    """Render `text` as a QR code in unicode half-blocks -- one char per
-    module wide, half a line tall, compact enough for a TUI panel.
-
-    Funding an address is the one moment when a phone wallet is most likely
-    to be the sender, and a QR needs no clipboard at all -- which matters
-    because a full-screen TUI captures the mouse, so select-to-copy silently
-    stops working at exactly that screen.
-    """
-    import qrcode
-    qr = qrcode.QRCode(border=1, error_correction=qrcode.constants.ERROR_CORRECT_L)
-    qr.add_data(text)
-    qr.make(fit=True)
-    m = qr.get_matrix()
-    if len(m) % 2:
-        m = m + [[False] * len(m[0])]
-    out = []
-    for y in range(0, len(m), 2):
-        row = []
-        for x in range(len(m[0])):
-            top, bot = m[y][x], m[y + 1][x]
-            row.append("█" if top and bot else "▀" if top else "▄" if bot else " ")
-        out.append("".join(row))
-    return "\n".join(out)
 
 
 def require_miner(miner: str) -> None:

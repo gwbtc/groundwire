@@ -136,7 +136,7 @@ def die(msg: str, code: int = 1) -> "NoReturn":  # noqa: F821
 
 
 # commands that work but are not listed: for the installer, agents and us
-HIDDEN = ("install", "ctl", "causeway", "causeway-tui", "ships")
+HIDDEN = ("install", "ctl", "causeway", "ships")
 GAP = 2
 
 
@@ -341,8 +341,6 @@ def build_parser() -> Parser:
 
     s = command("causeway", "run causeway's own command line")
     s.add_argument("args", nargs=argparse.REMAINDER, metavar="<args>")
-    s = command("causeway-tui", "causeway's full-screen interface")
-    s.add_argument("args", nargs=argparse.REMAINDER, metavar="<args>")
     return p
 
 
@@ -357,10 +355,10 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, ValueError):
             pass
     os.environ.setdefault("PYTHONUNBUFFERED", "1")
-    # `gw causeway ...` and `gw causeway-tui ...` hand the whole tail over.
-    if argv and argv[0] in ("causeway", "causeway-tui"):
+    # `gw causeway ...` hands the whole tail over.
+    if argv and argv[0] == "causeway":
         from . import commands
-        return commands.cmd_causeway(argv[0], argv[1:])
+        return commands.cmd_causeway(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.cmd:

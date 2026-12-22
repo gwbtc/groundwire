@@ -13,7 +13,7 @@ Causeway hands you and never signs itself.
 
 | path | what it is |
 | --- | --- |
-| `desktop/` | **the front end** — CLI (`causeway`) and TUI (`causeway-tui`). See [`desktop/README.md`](desktop/README.md) for the full command surface. |
+| `desktop/` | **the front end** — the `causeway` CLI. See [`desktop/README.md`](desktop/README.md) for the full command surface. |
 | `public/boot.sh` | the installer a minted comet's owner runs; served at `https://groundwire.io/causeway/boot.sh` |
 
 There is no web app. One lived at `causeway/src/` and was removed — see

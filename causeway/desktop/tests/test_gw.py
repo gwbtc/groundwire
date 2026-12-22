@@ -832,7 +832,7 @@ def test_invite_create_hands_dont_wait_to_causeway(monkeypatch):
     from gw import commands
     ran = []
     monkeypatch.setattr(commands, "_need_release", lambda: None)
-    monkeypatch.setattr(commands, "cmd_causeway", lambda which, rest: ran.append(rest) or 0)
+    monkeypatch.setattr(commands, "cmd_causeway", lambda rest: ran.append(rest) or 0)
     assert cli.main(["invite", "create"]) == cli.main(["invite", "create", "--dont-wait"]) == 0
     assert ran == [["invite", "create"], ["invite", "create", "--no-wait"]]
 
@@ -897,9 +897,9 @@ def test_a_removed_command_does_not_parse(cmd):
 def test_causeway_passthrough_is_not_parsed(monkeypatch):
     seen = {}
     from gw import commands
-    monkeypatch.setattr(commands, "cmd_causeway", lambda which, rest: seen.update(which=which, rest=rest) or 0)
+    monkeypatch.setattr(commands, "cmd_causeway", lambda rest: seen.update(rest=rest) or 0)
     assert cli.main(["causeway", "spawn", "generate", "--invite", "x"]) == 0
-    assert seen == {"which": "causeway", "rest": ["spawn", "generate", "--invite", "x"]}
+    assert seen == {"rest": ["spawn", "generate", "--invite", "x"]}
 
 
 # ------------------------------------------------------- causeway additions --
