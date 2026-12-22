@@ -103,6 +103,11 @@
     (expect-eq !>(~) !>(asked.s))
     (expect-eq !>([%.y %.n %.y]) !>([receive.s serving.s share-index.s]))
   ==
+::  a fresh install takes no pushes until the user turns them on.
+::
+++  test-fresh-does-not-receive
+  =/  s  (saved fresh)
+  (expect-eq !>([%.n %.y %.n]) !>([receive.s serving.s auto-verify.s]))
 ::  the default: an install goes to Jael on trust and arms no sweep.
 ::
 ++  test-install-on-trust-arms-no-timer

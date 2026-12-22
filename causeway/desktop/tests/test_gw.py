@@ -759,6 +759,17 @@ def test_populate_steps_are_named_and_ordered():
     assert all(s.agent for s in populate.STEPS)
 
 
+def test_peer_discovery_is_sent_either_way(root, monkeypatch):
+    """%gevulot may start with it on, so an unticked box has to be a poke too."""
+    ship = Ship(layout.ShipConfig(name="sampel-palnet-sampel-palnet"))
+    pokes = []
+    monkeypatch.setattr(ship, "poke", lambda *a, **k: pokes.append(a))
+    for on, flag in ((True, "%.y"), (False, "%.n")):
+        ship.cfg.peer_discovery = on
+        populate.peer_discovery(populate.Context(ship=ship, first_boot=True))
+        assert pokes.pop() == ("gevulot", "noun", f"!>([%set-receive {flag}])")
+
+
 def test_a_step_with_nothing_to_do_never_waits_on_the_ship(root, monkeypatch):
     """The real mint of 2026-11-05 spent minutes in wallet-sweep waiting for
     %gw-btc on a busy ship, then found no change key.  Decide that first."""
