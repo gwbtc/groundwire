@@ -21,7 +21,9 @@ line.
 
 A step that runs once leaves a marker in the pier and is skipped from
 then on (delete the marker to re-run it).  For a thread step the marker
-means the ship took the thread, not that the step has finished.
+means the ship took the thread, not that the step has finished; a step
+that can fail after that has a check, and gets its marker only once the
+check says it is done.
 
 Where the step list grows (#174 node defaults, #134 per-app onboarding,
 #133 per-agent setup), it grows here.
@@ -157,6 +159,7 @@ class ShipStep:
     hoon: Callable[[Context], str]                # the step's lines of the strand
     once: bool = True
     first_boot_only: bool = False
+    done: Callable[[Ship], bool] | None = None    # ask the ship; the marker waits for a yes
 
 
 def sponsor_hoon(ctx: Context) -> str:
@@ -171,6 +174,19 @@ def sponsor_hoon(ctx: Context) -> str:
 
 def grubbery_home_hoon(ctx: Context) -> str:
     return ";<  ~  bind:m  (home 180)\n"
+
+
+def grubbery_has_home(ship: Ship) -> bool:
+    """Whether eyre sends / to %grubbery."""
+    return ship.khan(
+        "=/  bin  .^  (list [=binding:eyre duct=* =action:eyre])\n"
+        "           %e  /(scot %p our)/bindings/(scot %da now)\n"
+        "         ==\n"
+        "%-  pure:m\n"
+        "!>  ^-  ?\n"
+        "%+  lien  bin\n"
+        "|=  [=binding:eyre duct=* =action:eyre]\n"
+        "&(=([~ /] binding) =([%app %grubbery] action))\n") == 0
 
 
 def peer_discovery_hoon(ctx: Context) -> str:
@@ -199,7 +215,7 @@ def gw_group_hoon(ctx: Context) -> str:
 
 SHIP_STEPS: list[ShipStep] = [
     ShipStep("sponsor", "pre", sponsor_hoon, once=False),
-    ShipStep("grubbery-home", "pre", grubbery_home_hoon),
+    ShipStep("grubbery-home", "pre", grubbery_home_hoon, done=grubbery_has_home),
     ShipStep("peer-discovery", "post", peer_discovery_hoon, first_boot_only=True),
     ShipStep("hi", "post", hi_hoon, once=False),
     # ShipStep("nostr-relay", "post", nostr_relay_hoon),
@@ -229,11 +245,25 @@ def launcher_hoon(tid: str, shed: str) -> str:
         "(pure:m !>('started'))\n")
 
 
+def confirm(ctx: Context, thread: str = "") -> None:
+    """Mark the thread steps that the ship says are done.  One that is not
+    keeps no marker, so the next start sends it again."""
+    for s in SHIP_STEPS:
+        if s.done is None or (thread and s.thread != thread) or ctx.ship.marker(s.name).exists():
+            continue
+        try:
+            if s.done(ctx.ship):
+                ctx.ship.mark(s.name)
+        except Exception:                            # noqa: BLE001 - no answer is not a yes
+            continue
+
+
 def launch(ctx: Context, thread: str, log: Callable[[str], None] | None = None) -> None:
     """Start the *thread* steps on the ship and return; their lines go to
     the ship's console, not here."""
     say = log or info
     fail = log or warn
+    confirm(ctx, thread)
     steps = [s for s in SHIP_STEPS
              if s.thread == thread
              and not (s.first_boot_only and not ctx.first_boot)
@@ -250,7 +280,7 @@ def launch(ctx: Context, thread: str, log: Callable[[str], None] | None = None) 
         say(f"{tid}: still at work from an earlier start; left alone")
         return
     for s in steps:
-        if s.once:
+        if s.once and s.done is None:
             ctx.ship.mark(s.name)
     say(f"{tid}: started on the ship: " + ", ".join(s.name for s in steps))
 

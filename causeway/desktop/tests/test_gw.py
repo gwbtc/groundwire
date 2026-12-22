@@ -609,6 +609,7 @@ def test_only_a_first_boot_looks_like_the_installer(root, monkeypatch, capsys):
         monkeypatch.setattr(Ship, attr, lambda self, *a, v=v: v)
     monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
     monkeypatch.setattr(commands.populate, "launch", lambda *a, **k: None)
+    monkeypatch.setattr(commands.populate, "confirm", lambda *a, **k: None)
     monkeypatch.setattr(commands, "_setup_log", lambda ship: lambda msg: None)
     monkeypatch.setattr(commands.release, "ensure_on_path", lambda: True)
     ship = Ship(layout.ShipConfig(name=COMET))
@@ -747,6 +748,7 @@ def test_start_vps_says_why_there_is_no_url_and_goes_on(root, monkeypatch, capsy
     monkeypatch.setattr(commands.domain.os, "geteuid", lambda: 501)
     monkeypatch.setattr(commands.populate, "run", lambda *a, **k: None)
     monkeypatch.setattr(commands.populate, "launch", lambda *a, **k: None)
+    monkeypatch.setattr(commands.populate, "confirm", lambda *a, **k: None)
     monkeypatch.setattr(commands.release, "ensure_on_path", lambda: True)
     assert commands._after_start(ship, proof=None, first_boot=False, wait=False, vps=True) == 0
     assert capsys.readouterr().err.splitlines() == ["! port 80 does not reach this comet, which is on port 8088"]
@@ -789,6 +791,29 @@ def test_launch_starts_a_thread_and_marks_its_once_steps(root, monkeypatch):
     # the next start sends only what runs every time
     populate.launch(populate.Context(ship=ship), "post", log=lines.append)
     assert "%helm-send-hi" in sent[1] and "%group-join" not in sent[1] and "%set-receive" not in sent[1]
+
+
+def test_grubbery_home_is_sent_until_the_ship_has_it(root, monkeypatch):
+    """Taking the thread is not doing the step: %spider may drop it, or
+    +home may give up."""
+    ship = Ship(layout.ShipConfig(name="sampel-palnet-sampel-palnet"))
+    bound, sent = [1], []                       # a loobean: 1 is no
+
+    def khan(body, timeout=0):
+        if "/bindings/" in body:
+            return bound[0]
+        sent.append(body)
+        return N.cord("started")
+    monkeypatch.setattr(ship, "khan", khan)
+    ctx = populate.Context(ship=ship)
+    for _ in range(2):
+        populate.launch(ctx, "pre", log=lambda msg: None)
+        assert "(home 180)" in sent.pop() and not ship.marker("grubbery-home").exists()
+    bound[0] = 0
+    populate.confirm(ctx)
+    assert ship.marker("grubbery-home").exists()
+    populate.launch(ctx, "pre", log=lambda msg: None)
+    assert "(home 180)" not in sent.pop()
 
 
 def test_launch_leaves_a_thread_still_at_work_alone(root, monkeypatch):

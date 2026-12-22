@@ -287,6 +287,7 @@ def _after_start(ship: Ship, proof: dict | None, first_boot: bool, wait: bool, v
                     log(f"peer seeding: {e}")
         populate.launch(ctx, "post", log=log)
         populate.run(ctx, log=log)
+        populate.confirm(ctx)
     good(f"{who[0].upper()}{who[1:]} is set up")
     if vps:
         heading(f"Getting {who} a url")
