@@ -144,7 +144,7 @@
 ++  on-init
   ^-  (quip card _this)
   ::  a loobean bunts to %.y, so every "default no" flag is set here
-  :_  this(serving %.y, auto-verify %.n)
+  :_  this(receive %.n, serving %.y, auto-verify %.n)
   :~  :*  %pass  /eyre/connect  %arvo  %e
           %connect  `/apps/gevulot  dap.bowl
       ==

@@ -72,7 +72,9 @@ def _poke(ctx: Context, agent: str, mark: str, vase: str) -> None:
 
 def peer_discovery(ctx: Context) -> str:
     if not ctx.ship.cfg.peer_discovery:
-        return "peer discovery: left off (the mint unticked it)"
+        # say so: the %gevulot of an older pill starts with it on
+        _poke(ctx, "gevulot", "noun", "!>([%set-receive %.n])")
+        return "peer discovery: off (the mint unticked it)"
     _poke(ctx, "gevulot", "noun", "!>([%set-receive %.y])")
     return "peer discovery: on (%gevulot accepts the sponsor's pushes)"
 
